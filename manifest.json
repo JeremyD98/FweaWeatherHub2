@@ -1,0 +1,19 @@
+{
+  "name": "Fwea's weather hub",
+  "short_name": "Fwea's Hub",
+  "description": "A quick read before you head out the door.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0a0a0d",
+  "theme_color": "#0a0a0d",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,3093 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#0a0a0d" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Fwea's Hub" />
+<link rel="manifest" href="manifest.json" />
+<link rel="icon" type="image/svg+xml" href="icon.svg" />
+<link rel="apple-touch-icon" href="icon.svg" />
+<title>Fwea's weather hub</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@100;300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+  :root {
+    /* Surfaces */
+    --bg: #0a0a0d;
+    --bg-2: #111116;
+    --panel: rgba(255, 255, 255, 0.03);
+    --panel-strong: rgba(255, 255, 255, 0.05);
+    --surface-hover: rgba(255, 255, 255, 0.07);
+
+    /* Text */
+    --text: #ededed;
+    --muted: #a8a29e;
+    --muted-2: #78716c;
+    --muted-3: #57534e;
+
+    /* Hairlines */
+    --border: rgba(255, 255, 255, 0.06);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --hairline-strong: rgba(255, 255, 255, 0.20);
+
+    /* Accent + glow — overwritten per weather scene at runtime by
+       applyAccentGlow(); amber (clear) is the default until then. */
+    --accent: #e0a973;
+    --accent-2: #b48562;
+    --glow: rgba(224, 169, 115, 0.28);
+    --glow-strong: rgba(224, 169, 115, 0.45);
+
+    --serif: 'Instrument Serif', 'Iowan Old Style', Georgia, 'Times New Roman', serif;
+    --sans: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+    --mono: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+
+    --panel-inset-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    --card-radius: 16px;
+    --card-shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --border-glass: 1px solid var(--border);
+    --spring: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { min-height: 100%; }
+  /* Superseded by the mesh + accent/glow system below, which now owns
+     "weather recolors everything". The elements still exist in markup
+     (harmless — JS keeps toggling them) but render nothing. */
+  .tint, .time-bg, .hero-shine { display: none; }
+  body {
+    font-family: var(--sans);
+    font-weight: 400;
+    letter-spacing: -0.005em;
+    color: var(--text);
+    padding: 0;
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: hidden;
+    background-color: var(--bg);
+    position: relative;
+  }
+
+  /* ── Mesh gradient background — the atmospheric signature of this
+     direction. Four blurred radial blooms, slowly drifting. The first
+     bloom keys to var(--glow), so it recolors automatically whenever
+     applyAccentGlow() swaps the weather scene — no per-scene CSS
+     duplication needed. */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: -20%;
+    z-index: -3;
+    background:
+      radial-gradient(45% 45% at 15% 20%, var(--glow) 0%, transparent 60%),
+      radial-gradient(40% 40% at 85% 30%, rgba(120, 80, 200, 0.18) 0%, transparent 65%),
+      radial-gradient(50% 50% at 50% 85%, rgba(60, 120, 180, 0.16) 0%, transparent 70%),
+      radial-gradient(35% 35% at 30% 70%, rgba(200, 80, 120, 0.10) 0%, transparent 60%);
+    filter: blur(90px);
+    pointer-events: none;
+    animation: meshFlow 28s ease-in-out infinite alternate;
+  }
+  @keyframes meshFlow {
+    0%   { transform: translate(0, 0)    scale(1); }
+    50%  { transform: translate(3%, -2%) scale(1.04); }
+    100% { transform: translate(-2%, 2%) scale(0.97); }
+  }
+  /* Grain overlay — SVG turbulence noise at low opacity, blended over
+     the mesh so the dark surface reads as tactile rather than flat. */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    pointer-events: none;
+    opacity: 0.6;
+    mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+    background-size: 300px 300px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body::before { animation: none; }
+  }
+
+  .app {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 0 calc(env(safe-area-inset-right, 0px) + 16px) calc(env(safe-area-inset-bottom, 0px) + 100px) calc(env(safe-area-inset-left, 0px) + 16px);
+    position: relative;
+    z-index: 1;
+  }
+
+  /* ── Masthead — the editorial wordmark. One letter carries the
+     weather accent + a soft italic glow; everything else stays neutral
+     so the accent reads as a highlight, not a fill. */
+  .masthead {
+    text-align: center;
+    padding: calc(env(safe-area-inset-top, 0px) + 20px) 20px 4px;
+    position: relative;
+    z-index: 1;
+  }
+  .masthead-wordmark {
+    font-family: var(--serif);
+    font-size: 22px;
+    font-weight: 400;
+    letter-spacing: 0.01em;
+    background: linear-gradient(180deg, var(--text) 0%, var(--muted) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .masthead-wordmark .accent-italic {
+    font-style: italic;
+    background: none;
+    -webkit-text-fill-color: var(--accent);
+    color: var(--accent);
+    text-shadow: 0 0 24px var(--glow);
+  }
+  .masthead-line {
+    margin-top: 6px;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: var(--muted-2);
+  }
+
+  /* ── Dateline — location · coordinates · time, mono, bordered top
+     and bottom like a masthead datestrip. */
+  .dateline {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px 14px;
+    max-width: 560px;
+    margin: 16px auto 0;
+    padding: 10px 20px;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted-2);
+    position: relative;
+    z-index: 1;
+  }
+  .dateline span:not(:last-child)::after {
+    content: '·';
+    margin-left: 14px;
+    opacity: 0.5;
+  }
+  .dateline[hidden] { display: none; }
+
+  .location-bar {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .location-bar input {
+    flex: 1;
+    background: var(--panel-strong);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border: var(--border-glass);
+    color: var(--text);
+    padding: 11px 14px;
+    border-radius: 10px;
+    font-size: 14px;
+    font-family: var(--sans);
+    outline: none;
+    transition: border-color 0.15s ease;
+  }
+  .location-bar input::placeholder { color: var(--muted-2); }
+  .location-bar input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--glow); }
+  .location-bar button {
+    background: var(--panel-strong);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    color: var(--text);
+    border: var(--border-glass);
+    padding: 0 14px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    white-space: nowrap;
+    font-family: var(--sans);
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .location-bar button:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+  .location-bar #geoBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    color: var(--text);
+  }
+  .location-bar button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #0a0a0d;
+    font-weight: 500;
+  }
+  .location-bar button.primary:hover { background: var(--accent-2); }
+  .location-bar[hidden] { display: none; }
+
+  .controls-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .controls-row .presets {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+  }
+  .search-toggle {
+    flex-shrink: 0;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--panel-strong);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
+    border: var(--border-glass);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text);
+    cursor: pointer;
+    padding: 0;
+    transition: transform 150ms var(--spring), background 150ms ease, border-color 150ms ease;
+  }
+  .search-toggle:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+  .search-toggle:active { transform: scale(0.94); }
+  .search-toggle .icon-close { display: none; }
+  .search-toggle.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #0a0a0d;
+  }
+  .search-toggle.active .icon-search { display: none; }
+  .search-toggle.active .icon-close { display: block; }
+
+  .presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 20px;
+  }
+  .preset {
+    background: var(--panel);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
+    border: var(--border-glass);
+    color: var(--muted);
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-family: var(--mono);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: all 200ms var(--spring);
+  }
+  .preset:hover { color: var(--text); border-color: var(--border-strong); transform: translateY(-1px); }
+  .preset:active { transform: scale(0.96); }
+  .preset.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #0a0a0d;
+    box-shadow: 0 4px 14px var(--glow);
+  }
+
+  .staleness {
+    font-family: var(--mono);
+    font-style: normal;
+    font-size: 10px;
+    color: var(--muted-2);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    opacity: 0.85;
+  }
+  .staleness::before { content: '·'; margin-right: 8px; opacity: 0.55; }
+  .staleness.stale { color: #e08a8a; opacity: 1; }
+
+  .ptr-indicator {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 60px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transform: translateY(-60px);
+    z-index: 200;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    pointer-events: none;
+  }
+  .ptr-indicator.animate { transition: transform 0.22s var(--spring); }
+  .ptr-indicator.active { transform: translateY(0); }
+  .ptr-arrow {
+    display: inline-block;
+    margin-right: 8px;
+    color: var(--accent);
+    transition: transform 0.15s ease;
+  }
+  .ptr-indicator.ready .ptr-arrow { transform: rotate(180deg); }
+  .ptr-indicator.spinning .ptr-arrow { animation: ptrSpin 0.9s linear infinite; }
+  @keyframes ptrSpin { to { transform: rotate(360deg); } }
+
+  /* ── Glass cards on dark. Subtle top highlight + a corner glow-sweep
+     that fades in on hover, plus a small magnetic lift. */
+  .card {
+    position: relative;
+    background: var(--panel);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    backdrop-filter: blur(24px) saturate(160%);
+    border: var(--border-glass);
+    border-radius: var(--card-radius);
+    box-shadow: var(--card-shadow), var(--panel-inset-shadow);
+    padding: 22px;
+    margin-bottom: 12px;
+    overflow: hidden;
+    transition: transform 260ms var(--spring), border-color 260ms var(--spring), box-shadow 260ms var(--spring);
+  }
+  .card:hover {
+    transform: translateY(-2px);
+    border-color: var(--hairline-strong);
+  }
+  .card::before {
+    content: '';
+    position: absolute;
+    inset: 1px 1px auto 1px;
+    height: 40%;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 100%);
+    border-radius: var(--card-radius) var(--card-radius) 0 0;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .card::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(360px 240px at 100% 0%, var(--glow) 0%, transparent 62%);
+    opacity: 0;
+    transition: opacity 320ms ease;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .card:hover::after { opacity: 0.55; }
+  .card > * { position: relative; z-index: 1; }
+  .card.map-card { padding: 0; overflow: hidden; }
+  .card.map-card:hover { transform: none; }
+  #map {
+    height: 150px;
+    width: 100%;
+    background: var(--bg-2);
+    filter: invert(0.92) hue-rotate(180deg) saturate(0.5) contrast(0.95) brightness(0.95);
+    cursor: default;
+    border-radius: var(--card-radius);
+    overflow: hidden;
+  }
+  .leaflet-container {
+    background: var(--bg-2);
+    font-family: var(--sans);
+    cursor: default !important;
+    border-radius: var(--card-radius);
+  }
+  .leaflet-control-attribution {
+    background: rgba(10, 10, 13, 0.75) !important;
+    color: var(--muted-2) !important;
+    font-size: 8px !important;
+    line-height: 1.4 !important;
+    padding: 1px 5px !important;
+    max-width: calc(100% - 8px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-shadow: none !important;
+    border-radius: 6px 0 0 0;
+  }
+  .leaflet-control-attribution a { color: var(--muted-2) !important; }
+  .leaflet-bottom, .leaflet-top { z-index: 2; }
+
+  #content {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 12px;
+    padding-top: 16px;
+  }
+
+  /* Section label — mono uppercase with a glowing accent dot and a
+     trailing hairline rule. */
+  .card-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.2em;
+    color: var(--muted-2);
+    margin-bottom: 16px;
+    font-weight: 500;
+  }
+  .card-label::before {
+    content: '';
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--glow-strong);
+    flex-shrink: 0;
+  }
+  .card-label::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  /* ── Hero ── */
+  .hero {
+    position: relative;
+    width: 100%;
+    min-height: 0;
+    padding: 10px 24px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    overflow: hidden;
+  }
+  .hero-shell {
+    max-width: 560px;
+    width: 100%;
+  }
+  .hero-status {
+    font-family: var(--sans);
+    color: var(--muted);
+    font-size: 15px;
+    padding: 40px 0;
+  }
+  .hero-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    align-items: center;
+    width: 100%;
+    text-align: left;
+  }
+  /* No custom-searched location → no map in the second slot, so the
+     text column takes the full width and centres like the rest of
+     the site instead of sitting left-justified against empty space. */
+  .hero-row.no-map {
+    grid-template-columns: 1fr;
+    text-align: center;
+  }
+  .hero-row.no-map .hero-temp { justify-content: center; }
+  .hero-inner { min-width: 0; }
+  .hero-location {
+    font-family: var(--mono);
+    color: var(--muted-2);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+  .hero-temp {
+    font-family: var(--serif);
+    font-size: clamp(56px, 15vw, 108px);
+    font-weight: 400;
+    letter-spacing: -0.03em;
+    line-height: 0.9;
+    background: linear-gradient(180deg, #ffffff 0%, var(--muted) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 0 60px rgba(255, 255, 255, 0.08));
+    display: inline-flex;
+    align-items: flex-start;
+  }
+  .hero-temp .deg {
+    font-size: 0.42em;
+    -webkit-text-fill-color: var(--accent);
+    color: var(--accent);
+    text-shadow: 0 0 40px var(--glow);
+    margin-left: 2px;
+  }
+  .hero-tag {
+    font-family: var(--mono);
+    color: var(--muted-2);
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    margin-top: 6px;
+    line-height: 1.6;
+  }
+  .hero-condition {
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 19px;
+    color: var(--text);
+    margin-top: 8px;
+    line-height: 1.3;
+  }
+  .hero-blurb {
+    font-family: var(--sans);
+    font-size: 13.5px;
+    color: var(--muted);
+    max-width: none;
+    margin: 5px 0 0;
+    line-height: 1.45;
+  }
+
+  /* Map — sits in the slot the H/L box used to occupy, exactly half
+     the hero row via the grid above. Stays outside the re-rendered
+     #heroInner so the Leaflet instance is never torn down on refresh. */
+  .hero-map {
+    min-width: 0;
+    align-self: center;
+  }
+  .hero-map#mapCard { margin-bottom: 0; height: auto; }
+
+  .controls { margin-bottom: 16px; }
+
+  /* Rain timeline — lives inside its own .card, no extra border/margin */
+  .rain-timeline { margin-top: 0; padding-top: 0; border-top: none; }
+  .timeline-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--muted-2);
+    margin-bottom: 14px;
+  }
+  .timeline-bars {
+    display: flex;
+    align-items: flex-end;
+    height: 46px;
+    gap: 2px;
+    position: relative;
+  }
+  .timeline-bar {
+    flex: 1;
+    min-height: 2px;
+    background: var(--text);
+    opacity: 0.85;
+    border-radius: 2px 2px 1px 1px;
+    transition: background 150ms ease;
+  }
+  .timeline-bar:hover { background: var(--accent); opacity: 1; }
+  .timeline-bar.past { background: rgba(255, 255, 255, 0.10); opacity: 1; }
+  .timeline-now {
+    position: absolute;
+    top: -4px;
+    bottom: -4px;
+    width: 1px;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--glow-strong);
+    pointer-events: none;
+  }
+  .timeline-now::before {
+    content: '';
+    position: absolute;
+    top: -3px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--glow-strong);
+  }
+  .timeline-axis {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 10px;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+    color: var(--muted-2);
+  }
+  .timeline-empty {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--muted);
+    text-align: center;
+    padding: 10px 0;
+  }
+
+  .rec-headline {
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 24px;
+    font-weight: 400;
+    margin-bottom: 20px;
+    color: var(--text);
+    line-height: 1.25;
+    background: linear-gradient(180deg, var(--text) 0%, var(--muted) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .rec-list { list-style: none; display: flex; flex-direction: column; gap: 12px; }
+  .rec-list li {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    font-size: 14px;
+    font-family: var(--sans);
+    color: var(--text);
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .rec-list li:last-child { border-bottom: none; padding-bottom: 0; }
+  .rec-list .icon {
+    flex-shrink: 0;
+    width: 20px;
+    text-align: center;
+    filter: grayscale(0.4) contrast(1.1) brightness(1.3);
+    opacity: 0.9;
+  }
+
+  .hero-status.error { color: #e08a8a; }
+
+  .footer {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    color: var(--muted-2);
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-top: 32px;
+  }
+  .footer a { color: var(--muted-2); text-decoration: none; border-bottom: 1px solid var(--border); }
+  .footer a:hover { color: var(--accent); border-color: var(--accent); }
+  .info-btn {
+    background: transparent;
+    border: var(--border-glass);
+    border-radius: 50%;
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted-2);
+    cursor: pointer;
+    padding: 0;
+    font-family: inherit;
+    transition: all 0.15s ease;
+  }
+  .info-btn:hover { color: var(--accent); border-color: var(--accent); }
+  .info-btn svg { width: 12px; height: 12px; }
+
+  @keyframes staggerIn {
+    from { opacity: 0; transform: translateY(16px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .stagger { animation: staggerIn 1000ms var(--spring) both; }
+  .stagger-1 { animation-delay: 0ms; }
+  .stagger-2 { animation-delay: 80ms; }
+  .stagger-3 { animation-delay: 160ms; }
+  .stagger-4 { animation-delay: 240ms; }
+
+  @keyframes pulseRing {
+    0%   { box-shadow: 0 0 0 0 var(--glow-strong); }
+    70%  { box-shadow: 0 0 0 12px rgba(224, 169, 115, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(224, 169, 115, 0); }
+  }
+  .pulse-hint { animation: pulseRing 1.6s ease-out 3; }
+  .chat-toggle.pulse-hint { animation: pulseRing 1.6s ease-out 3; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .stagger, .pulse-hint, .chat-toggle.pulse-hint { animation: none; }
+    .card { transition: none; }
+  }
+
+  .chat-toggle {
+    position: fixed;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+    right: 20px;
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    background: var(--bg-2);
+    color: var(--text);
+    border: var(--border-glass);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255,255,255,0.02);
+    cursor: pointer;
+    z-index: 105;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.18s var(--spring), box-shadow 0.18s ease, border-color 0.18s ease;
+    font-family: inherit;
+  }
+  .chat-toggle.visible { display: inline-flex; }
+  .chat-toggle:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: 0 12px 28px rgba(0,0,0,0.55), 0 0 20px var(--glow); }
+  .chat-toggle svg { width: 24px; height: 24px; }
+  .chat-toggle .badge {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid var(--bg-2);
+    animation: pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50%      { transform: scale(1.2); opacity: 0.85; }
+  }
+  .chat-menu {
+    position: fixed;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
+    right: 20px;
+    width: 260px;
+    background: rgba(17, 17, 22, 0.9);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    backdrop-filter: blur(24px) saturate(160%);
+    border: var(--border-glass);
+    border-radius: 18px;
+    padding: 8px;
+    box-shadow: var(--card-shadow);
+    z-index: 95;
+    animation: bubbleIn 0.25s var(--spring);
+  }
+  .chat-menu[hidden] { display: none; }
+  .chat-menu-header {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted-2);
+    padding: 8px 10px 10px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 4px;
+  }
+  .chat-option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px;
+    border-radius: 12px;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    width: 100%;
+    text-align: left;
+    font-family: var(--sans);
+    color: var(--text);
+    transition: background 0.12s ease;
+  }
+  .chat-option:hover { background: var(--surface-hover); }
+  .chat-option-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: var(--border-glass);
+    background: var(--panel);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--text);
+  }
+  .chat-option-icon svg { width: 19px; height: 19px; fill: currentColor; }
+  .chat-option-icon--emoji { font-size: 18px; line-height: 1; border-color: transparent; }
+  .chat-option-text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; }
+  .chat-option-name { font-size: 14px; font-weight: 500; }
+  .chat-option-sub {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.03em;
+    color: var(--muted-2);
+    margin-top: 3px;
+  }
+
+  .assistant-bubble {
+    position: fixed;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
+    right: 20px;
+    width: 300px;
+    background: rgba(17, 17, 22, 0.82);
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
+    border: var(--border-glass);
+    border-radius: 16px;
+    padding: 18px 18px 16px;
+    box-shadow: var(--card-shadow);
+    z-index: 100;
+    animation: bubbleIn 0.35s var(--spring);
+  }
+  .assistant-bubble[hidden] { display: none; }
+  .assistant-bubble::after {
+    content: '';
+    position: absolute;
+    bottom: -8px;
+    right: 27px;
+    width: 14px;
+    height: 14px;
+    background: rgba(17, 17, 22, 0.82);
+    border-right: var(--border-glass);
+    border-bottom: var(--border-glass);
+    transform: rotate(45deg);
+  }
+  @keyframes bubbleIn {
+    from { opacity: 0; transform: translateY(12px) scale(0.94); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .assistant-close {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    background: transparent;
+    border: none;
+    font-size: 20px;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 4px 8px;
+    line-height: 1;
+    font-family: inherit;
+  }
+  .assistant-close:hover { color: var(--text); }
+  .assistant-portrait { display: flex; justify-content: center; margin-bottom: 12px; }
+  .assistant-portrait svg { width: 84px; height: 84px; animation: portraitFloat 3s ease-in-out infinite; }
+  @keyframes portraitFloat {
+    0%, 100% { transform: translateY(0); }
+    50%      { transform: translateY(-3px); }
+  }
+  .assistant-name { font-family: var(--sans); font-weight: 500; font-size: 16px; }
+  .assistant-role { font-family: var(--mono); color: var(--muted-2); font-size: 10.5px; letter-spacing: 0.04em; margin-left: 6px; }
+  .assistant-speech {
+    display: block;
+    margin-top: 6px;
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--text);
+  }
+
+  @media (max-width: 520px) {
+    .assistant-bubble { right: 14px; left: 14px; width: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); }
+    .assistant-bubble::after { right: 27px; }
+    .chat-toggle { right: 14px; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+    .chat-menu { right: 14px; left: 14px; width: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 80px); }
+  }
+
+  .suggestions {
+    margin-top: 4px;
+    background: rgba(17, 17, 22, 0.92);
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
+    border: var(--border-glass);
+    border-radius: 14px;
+    overflow: hidden;
+    display: none;
+    box-shadow: var(--card-shadow);
+  }
+  .suggestions.visible { display: block; }
+  .suggestion {
+    padding: 10px 14px;
+    font-family: var(--sans);
+    font-size: 14px;
+    color: var(--text);
+    cursor: pointer;
+    border-bottom: 1px solid var(--border);
+  }
+  .suggestion:last-child { border-bottom: none; }
+  .suggestion:hover { background: var(--surface-hover); }
+  .suggestion .sub { color: var(--muted-2); font-size: 11px; font-family: var(--mono); margin-top: 2px; }
+
+  /* ── Character insight card (inline, rotates via page-turn) ── */
+  .character-card { position: relative; perspective: 1300px; }
+  .character-card-face { display: flex; gap: 16px; align-items: center; }
+  .page-leaf {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 22px;
+    background: var(--bg-2);
+    border-radius: var(--card-radius);
+    box-shadow: var(--card-shadow);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    backdrop-filter: blur(24px) saturate(160%);
+    transform-origin: left center;
+    transform: rotateY(0deg);
+    backface-visibility: hidden;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .page-leaf::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.2) 55%, rgba(0,0,0,0.5) 100%);
+    opacity: 0;
+  }
+  .page-leaf::after {
+    content: '';
+    position: absolute;
+    top: 0; bottom: 0; left: 0;
+    width: 10px;
+    background: linear-gradient(90deg, rgba(0,0,0,0.35), transparent);
+    opacity: 0.6;
+  }
+  @keyframes leafTurn { 0% { transform: rotateY(0deg); } 100% { transform: rotateY(-179deg); } }
+  @keyframes leafShadowSweep { 0% { opacity: 0; } 55% { opacity: 1; } 100% { opacity: 0; } }
+  .page-leaf.turning { animation: leafTurn 640ms cubic-bezier(0.45, 0.05, 0.15, 1) forwards; }
+  .page-leaf.turning::before { animation: leafShadowSweep 640ms ease forwards; }
+  @media (prefers-reduced-motion: reduce) {
+    .page-leaf.turning, .page-leaf.turning::before { animation: none; display: none; }
+  }
+
+  /* Per-character themed background — low-alpha glows layered under
+     the glass, screen-style rather than soft-light, so colour lifts
+     off the near-black surface instead of disappearing into it. */
+  .character-card[data-char="rocky"], .page-leaf[data-char="rocky"] {
+    background-image:
+      radial-gradient(120% 100% at 15% 8%, rgba(148, 110, 255, 0.20), transparent 62%),
+      radial-gradient(110% 100% at 95% 100%, rgba(90, 60, 200, 0.14), transparent 65%);
+  }
+  .character-card[data-char="walle"], .page-leaf[data-char="walle"] {
+    background-image:
+      radial-gradient(120% 100% at 15% 8%, rgba(224, 172, 90, 0.20), transparent 62%),
+      radial-gradient(110% 100% at 95% 100%, rgba(160, 110, 40, 0.14), transparent 65%);
+  }
+  .character-card[data-char="remy"], .page-leaf[data-char="remy"] {
+    background-image:
+      radial-gradient(120% 100% at 20% 8%, rgba(230, 158, 96, 0.20), transparent 62%),
+      radial-gradient(110% 100% at 90% 100%, rgba(170, 96, 50, 0.14), transparent 65%);
+  }
+  .character-card[data-char="orange"], .page-leaf[data-char="orange"] {
+    background-image:
+      radial-gradient(120% 100% at 20% 8%, rgba(255, 162, 60, 0.24), transparent 62%),
+      radial-gradient(110% 100% at 90% 100%, rgba(255, 112, 40, 0.16), transparent 65%);
+  }
+  .character-card[data-char="frrichard"], .page-leaf[data-char="frrichard"] {
+    background-image: radial-gradient(150% 130% at 50% 0%, rgba(247, 212, 130, 0.24), transparent 68%);
+  }
+  .character-card[data-char="phineasferb"], .page-leaf[data-char="phineasferb"] {
+    background-image: linear-gradient(180deg, rgba(140, 205, 235, 0.16) 0%, rgba(165, 220, 150, 0.13) 100%);
+  }
+
+  /* Per-card weather/time mood glows — same technique, reusing the
+     app's weather-tint and time-of-day signals. */
+  .rain-card[data-rain-mood="heavy"] { background-image: radial-gradient(120% 100% at 15% 0%, rgba(107, 163, 208, 0.24), transparent 65%); }
+  .rain-card[data-rain-mood="light"] { background-image: radial-gradient(120% 100% at 15% 0%, rgba(107, 163, 208, 0.13), transparent 65%); }
+  .rain-card[data-rain-mood="dry"]   { background-image: radial-gradient(120% 100% at 15% 0%, rgba(224, 169, 115, 0.12), transparent 65%); }
+
+  .wear-card[data-temp-mood="cold"] { background-image: radial-gradient(120% 100% at 85% 0%, rgba(169, 201, 224, 0.20), transparent 65%); }
+  .wear-card[data-temp-mood="warm"] { background-image: radial-gradient(120% 100% at 85% 0%, rgba(255, 127, 87, 0.18), transparent 65%); }
+
+  .now-card[data-weather-mood="rainy"]    { background-image: radial-gradient(120% 100% at 90% 100%, rgba(107, 163, 208, 0.18), transparent 65%); }
+  .now-card[data-weather-mood="freezing"] { background-image: radial-gradient(120% 100% at 90% 100%, rgba(169, 201, 224, 0.20), transparent 65%); }
+  .now-card[data-weather-mood="hot"]      { background-image: radial-gradient(120% 100% at 90% 100%, rgba(255, 127, 87, 0.18), transparent 65%); }
+  .now-card[data-weather-mood="clear"]    { background-image: radial-gradient(120% 100% at 90% 100%, rgba(224, 169, 115, 0.16), transparent 65%); }
+
+  .sun-card[data-time-mood="dawn"]  { background-image: radial-gradient(130% 110% at 50% 100%, rgba(255, 190, 150, 0.22), transparent 68%); }
+  .sun-card[data-time-mood="dusk"]  { background-image: radial-gradient(130% 110% at 50% 100%, rgba(242, 144, 90, 0.20), transparent 68%); }
+  .sun-card[data-time-mood="night"] { background-image: linear-gradient(180deg, rgba(80, 90, 160, 0.14) 0%, rgba(40, 46, 90, 0.20) 100%); }
+
+  .character-portrait-inline {
+    flex-shrink: 0;
+    width: 68px;
+    height: 68px;
+    filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.5));
+  }
+  .character-portrait-inline svg { width: 100%; height: 100%; animation: portraitFloat 3s ease-in-out infinite; }
+  .character-text { flex: 1; min-width: 0; }
+  .character-inline-name {
+    font-family: var(--sans);
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--text);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  }
+  .character-inline-role {
+    font-family: var(--mono);
+    color: var(--muted-2);
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    margin-left: 6px;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+  .character-inline-line {
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 16.5px;
+    line-height: 1.42;
+    color: #f7f5f1;
+    margin-top: 8px;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6), 0 2px 14px rgba(0, 0, 0, 0.4);
+  }
+
+  /* Avatar picker — sits underneath the character card, replacing the
+     old text-link "ask someone else" cycle with direct-jump buttons,
+     one tiny portrait per character. */
+  .character-picker {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: -2px 0 12px;
+    padding: 0 4px;
+  }
+  .character-picker-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    padding: 3px;
+    background: var(--panel);
+    border: var(--border-glass);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 150ms var(--spring), border-color 150ms ease, box-shadow 150ms ease;
+  }
+  .character-picker-btn svg { width: 100%; height: 100%; display: block; }
+  .character-picker-btn:hover { transform: translateY(-2px); border-color: var(--border-strong); }
+  .character-picker-btn.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--glow), 0 4px 12px rgba(0, 0, 0, 0.4);
+  }
+
+  /* Right now — 2×2 tile grid */
+  .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .stat-tile {
+    position: relative;
+    padding: 18px 16px;
+    text-align: center;
+    background: var(--panel-strong);
+    border-radius: 14px;
+    border: var(--border-glass);
+    box-shadow: var(--panel-inset-shadow);
+    overflow: hidden;
+    transition: border-color 200ms ease, transform 200ms var(--spring);
+  }
+  .stat-tile::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(160px 120px at 100% 0%, var(--glow) 0%, transparent 65%);
+    opacity: 0;
+    transition: opacity 250ms ease;
+    pointer-events: none;
+  }
+  .stat-tile:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+  .stat-tile:hover::after { opacity: 0.5; }
+  .stat-tile-label {
+    font-family: var(--mono);
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--muted-2);
+    margin-bottom: 8px;
+    position: relative;
+  }
+  .stat-tile-value {
+    font-family: var(--mono);
+    font-size: 26px;
+    font-weight: 500;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+    position: relative;
+  }
+  .stat-tile-caption { font-family: var(--sans); color: var(--muted); font-size: 11px; margin-top: 4px; position: relative; }
+
+  /* Sun arc card */
+  .sun-arc { display: flex; align-items: center; gap: 20px; }
+  .sun-arc-svg { flex-shrink: 0; }
+  .sun-arc-svg circle { filter: drop-shadow(0 0 6px var(--glow-strong)); }
+  .sun-arc-info { flex: 1; }
+  .sun-arc-times { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+  .sun-time { font-family: var(--mono); font-size: 16px; color: var(--text); font-variant-numeric: tabular-nums; }
+  .sun-label { font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted-2); }
+  .daylight { font-family: var(--sans); color: var(--muted); font-size: 13px; }
+
+  @media (max-width: 520px) {
+    .card { padding: 20px 18px; }
+    .location-bar input { padding: 12px 14px; font-size: 16px; }
+    .location-bar button, .location-bar button.primary { padding: 0 16px; font-size: 14px; }
+    .location-bar #geoBtn { min-width: 46px; }
+    .preset { padding: 7px 14px; }
+    .stat-tile-value { font-size: 22px; }
+    .rec-headline { font-size: 20px; margin-bottom: 16px; }
+    .rec-list li { font-size: 14px; gap: 12px; }
+    .footer { font-size: 9.5px; margin-top: 28px; }
+    .timeline-axis span:nth-child(2n) { display: none; }
+    .hero { min-height: 0; padding: 8px 20px 16px; }
+    .masthead { padding-top: calc(env(safe-area-inset-top, 0px) + 14px); }
+    .masthead-wordmark { font-size: 19px; }
+    .hero-condition { font-size: 16px; margin-top: 6px; }
+    .app { padding: 0 14px calc(env(safe-area-inset-bottom, 0px) + 100px) 14px; }
+    #content { padding-top: 14px; }
+    .dateline { font-size: 9px; gap: 5px 10px; }
+    /* Hero row stacks on narrow screens — map drops below the text
+       instead of squeezing into a half column. */
+    .hero-row { grid-template-columns: 1fr; }
+    #map { height: 160px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="time-bg dawn" id="timeBgDawn"></div>
+<div class="time-bg dusk" id="timeBgDusk"></div>
+<div class="time-bg night" id="timeBgNight"></div>
+<div class="tint clear" id="tintClear"></div>
+<div class="tint rainy" id="tintRainy"></div>
+<div class="tint freezing" id="tintFreezing"></div>
+<div class="tint hot" id="tintHot"></div>
+<div class="hero-shine" id="heroShine"></div>
+
+<header class="masthead" id="masthead">
+  <div class="masthead-wordmark"><span class="accent-italic">F</span>wea's weather hub</div>
+  <div class="masthead-line" id="mastheadLine">&nbsp;</div>
+</header>
+
+<div class="dateline" id="dateline" hidden></div>
+
+<section class="hero" id="heroSection">
+  <div class="hero-shell">
+    <div class="hero-row no-map" id="heroRow">
+      <div class="hero-inner" id="heroInner">
+        <div class="hero-status">Getting your weather…</div>
+      </div>
+      <div id="mapCard" class="card map-card hero-map" style="display: none;">
+        <div id="map"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="app">
+  <div class="controls">
+    <div class="controls-row" id="controlsRow">
+      <div id="presets" class="presets"></div>
+      <button id="searchToggle" class="search-toggle" aria-label="Search for a city" title="Search for a city">
+        <svg class="icon-search" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.2" y2="16.2"/></svg>
+        <svg class="icon-close" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="location-bar" id="locationBar" hidden>
+      <input id="cityInput" type="text" placeholder="Type a city, or use my location" autocomplete="off" />
+      <button id="geoBtn" title="Use my location" aria-label="Use my location">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.5-7-12a7 7 0 0 1 14 0c0 5.5-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>
+      </button>
+      <button id="searchBtn" class="primary">Go</button>
+    </div>
+    <div id="suggestions" class="suggestions"></div>
+  </div>
+
+  <div id="content"></div>
+
+  <div class="footer">
+    <span>Data from <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a></span>
+    <button id="infoBtn" class="info-btn" aria-label="Replay intro" title="Replay intro">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+        <circle cx="12" cy="12" r="9"/>
+        <line x1="12" y1="11" x2="12" y2="17"/>
+        <circle cx="12" cy="7.5" r="0.9" fill="currentColor" stroke="none"/>
+      </svg>
+    </button>
+  </div>
+</div>
+
+<div id="ptrIndicator" class="ptr-indicator">
+  <span class="ptr-arrow">↓</span>
+  <span id="ptrLabel">Pull to refresh</span>
+</div>
+
+<button id="chatToggle" class="chat-toggle" aria-label="Ask a friend" title="Ask a friend">
+  <svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+    <path d="M4.5 15 Q2.5 12 4 10 Q6 9 8 12 Z" fill="#9a7f5a"/>
+    <path d="M27.5 15 Q29.5 12 28 10 Q26 9 24 12 Z" fill="#9a7f5a"/>
+    <ellipse cx="16" cy="16.5" rx="9.2" ry="10" fill="#7ea63a"/>
+    <path d="M9 10 Q11 8 14 9 Q13 10.5 10 11 Z" fill="#8fb84a" opacity="0.9"/>
+    <ellipse cx="12.5" cy="14" rx="1.6" ry="1.8" fill="#ffffff"/>
+    <ellipse cx="19.5" cy="14" rx="1.6" ry="1.8" fill="#ffffff"/>
+    <circle cx="12.7" cy="14.3" r="0.9" fill="#3a2a10"/>
+    <circle cx="19.7" cy="14.3" r="0.9" fill="#3a2a10"/>
+    <ellipse cx="16" cy="18.5" rx="1.9" ry="1.3" fill="#5f8228"/>
+    <ellipse cx="15.6" cy="18.2" rx="0.4" ry="0.3" fill="#3f5c18"/>
+    <ellipse cx="16.4" cy="18.2" rx="0.4" ry="0.3" fill="#3f5c18"/>
+    <path d="M13 21.5 Q16 22.8 19 21.5" stroke="#3a2a10" stroke-width="0.9" fill="none" stroke-linecap="round"/>
+  </svg>
+  <span class="badge"></span>
+</button>
+
+<div id="chatMenu" class="chat-menu" hidden>
+  <div class="chat-menu-header">Ask a friend</div>
+  <button class="chat-option" data-char="rocky">
+    <span class="chat-option-icon">
+      <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none">
+        <circle cx="12" cy="12" r="3" fill="currentColor"/>
+        <path d="M12 3.5v4.5 M5 8l3.5 3 M6 19l4-4 M18 19l-4-4 M19 8l-3.5 3"/>
+      </svg>
+    </span>
+    <span class="chat-option-text">
+      <span class="chat-option-name">Rocky</span>
+      <span class="chat-option-sub">Eridian engineer</span>
+    </span>
+  </button>
+  <button class="chat-option" data-char="walle">
+    <span class="chat-option-icon">
+      <svg viewBox="0 0 24 24" fill="currentColor">
+        <path d="M6 20 L18 20 L17 12 L7 12 Z"/>
+        <rect x="6" y="6.5" width="12" height="3.5" rx="0.6"/>
+        <rect x="4.5" y="20" width="15" height="2" rx="0.5"/>
+      </svg>
+    </span>
+    <span class="chat-option-text">
+      <span class="chat-option-name">WALL·E</span>
+      <span class="chat-option-sub">compactor unit</span>
+    </span>
+  </button>
+  <button class="chat-option" data-char="remy">
+    <span class="chat-option-icon">
+      <svg viewBox="0 0 24 24" fill="currentColor">
+        <circle cx="7.5" cy="9" r="2.5"/>
+        <circle cx="16.5" cy="9" r="2.5"/>
+        <ellipse cx="12" cy="14" rx="6" ry="5.5"/>
+      </svg>
+    </span>
+    <span class="chat-option-text">
+      <span class="chat-option-name">Remy</span>
+      <span class="chat-option-sub">chef, rat</span>
+    </span>
+  </button>
+  <button class="chat-option" data-char="orange">
+    <span class="chat-option-icon chat-option-icon--emoji">🍊</span>
+    <span class="chat-option-text">
+      <span class="chat-option-name">Orange</span>
+      <span class="chat-option-sub">the fruit</span>
+    </span>
+  </button>
+  <button class="chat-option" data-char="frrichard">
+    <span class="chat-option-icon">
+      <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none">
+        <circle cx="8" cy="12" r="3.2"/>
+        <circle cx="16" cy="12" r="3.2"/>
+        <line x1="11.2" y1="12" x2="12.8" y2="12"/>
+        <path d="M9 17.5 Q12 19.5 15 17.5"/>
+      </svg>
+    </span>
+    <span class="chat-option-text">
+      <span class="chat-option-name">Fr Richard</span>
+      <span class="chat-option-sub">parish priest</span>
+    </span>
+  </button>
+  <button class="chat-option" data-char="phineasferb">
+    <span class="chat-option-icon">
+      <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <path d="M8 9 L4 18 L12 18 Z"/>
+        <path d="M17 5 L15 18 L20 18 L18 5 Z"/>
+      </svg>
+    </span>
+    <span class="chat-option-text">
+      <span class="chat-option-name">Phineas &amp; Ferb</span>
+      <span class="chat-option-sub">backyard inventors</span>
+    </span>
+  </button>
+</div>
+
+<div id="assistantBubble" class="assistant-bubble" hidden>
+  <button class="assistant-close" id="assistantClose" aria-label="Close">×</button>
+  <div class="assistant-portrait" id="assistantPortrait"></div>
+  <div>
+    <span class="assistant-name" id="assistantName"></span>
+    <span class="assistant-role" id="assistantRole"></span>
+  </div>
+  <span class="assistant-speech" id="assistantSpeech"></span>
+</div>
+
+<script>
+const STORAGE_KEY = 'whattowear:lastLocation';
+const LAWT_PHRASE = 'it’s like… a lawt…';
+let requestGen = 0;
+let currentWeather = null;
+let currentLoc = null;
+let lastFetchedAt = null;
+let stalenessTimer = null;
+
+const CHARACTERS = {
+  rocky: {
+    name: 'Rocky',
+    role: 'Eridian engineer',
+    portrait: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+      <path d="M50 10 L50 34" stroke="#5a4636" stroke-width="10" stroke-linecap="round"/>
+      <path d="M18 26 L42 42" stroke="#5a4636" stroke-width="10" stroke-linecap="round"/>
+      <path d="M22 82 L42 60" stroke="#5a4636" stroke-width="10" stroke-linecap="round"/>
+      <path d="M78 82 L58 60" stroke="#5a4636" stroke-width="10" stroke-linecap="round"/>
+      <path d="M82 26 L58 42" stroke="#5a4636" stroke-width="10" stroke-linecap="round"/>
+      <circle cx="50" cy="50" r="17" fill="#6a5340"/>
+      <circle cx="45" cy="46" r="2.5" fill="#3a2b1e"/>
+      <circle cx="55" cy="48" r="2" fill="#3a2b1e"/>
+      <circle cx="48" cy="55" r="1.8" fill="#3a2b1e"/>
+      <circle cx="56" cy="54" r="1.5" fill="#8a6f56"/>
+      <circle cx="43" cy="52" r="1.4" fill="#8a6f56"/>
+      <circle cx="50" cy="46" r="1.2" fill="#8a6f56"/>
+    </svg>`,
+  },
+  walle: {
+    name: 'WALL·E',
+    role: 'compactor unit',
+    portrait: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+      <rect x="14" y="76" width="72" height="12" rx="2" fill="#2a2a2a"/>
+      <circle cx="24" cy="82" r="4" fill="#4a4a4a"/>
+      <circle cx="36" cy="82" r="4" fill="#4a4a4a"/>
+      <circle cx="50" cy="82" r="4" fill="#4a4a4a"/>
+      <circle cx="64" cy="82" r="4" fill="#4a4a4a"/>
+      <circle cx="76" cy="82" r="4" fill="#4a4a4a"/>
+      <path d="M22 76 L78 76 L72 44 L28 44 Z" fill="#d4a017" stroke="#8a6a0f" stroke-width="1.5"/>
+      <rect x="36" y="52" width="28" height="14" fill="#2a2a2a" opacity="0.7"/>
+      <line x1="42" y1="52" x2="42" y2="66" stroke="#5a5a5a" stroke-width="0.5"/>
+      <line x1="50" y1="52" x2="50" y2="66" stroke="#5a5a5a" stroke-width="0.5"/>
+      <line x1="58" y1="52" x2="58" y2="66" stroke="#5a5a5a" stroke-width="0.5"/>
+      <circle cx="32" cy="68" r="1.5" fill="#8a6a0f"/>
+      <circle cx="68" cy="60" r="1.2" fill="#8a6a0f"/>
+      <rect x="40" y="32" width="20" height="12" fill="#a17c14"/>
+      <rect x="22" y="14" width="56" height="20" rx="3" fill="#c19a2f" stroke="#8a6a0f" stroke-width="1"/>
+      <circle cx="36" cy="24" r="8" fill="#f5f2e8"/>
+      <circle cx="64" cy="24" r="8" fill="#f5f2e8"/>
+      <circle cx="36" cy="24" r="4" fill="#1a1a1a"/>
+      <circle cx="64" cy="24" r="4" fill="#1a1a1a"/>
+      <circle cx="34" cy="22" r="1.4" fill="#ffffff"/>
+      <circle cx="62" cy="22" r="1.4" fill="#ffffff"/>
+    </svg>`,
+  },
+  remy: {
+    name: 'Remy',
+    role: 'chef, rat',
+    portrait: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="30" cy="36" r="13" fill="#7a8a9c"/>
+      <circle cx="70" cy="36" r="13" fill="#7a8a9c"/>
+      <circle cx="30" cy="37" r="7" fill="#e88fa2"/>
+      <circle cx="70" cy="37" r="7" fill="#e88fa2"/>
+      <ellipse cx="50" cy="60" rx="28" ry="24" fill="#7a8a9c"/>
+      <ellipse cx="50" cy="70" rx="16" ry="11" fill="#a3b0c0"/>
+      <circle cx="40" cy="55" r="6" fill="#141414"/>
+      <circle cx="60" cy="55" r="6" fill="#141414"/>
+      <circle cx="42" cy="53" r="1.8" fill="#ffffff"/>
+      <circle cx="62" cy="53" r="1.8" fill="#ffffff"/>
+      <ellipse cx="50" cy="68" rx="3.2" ry="2.2" fill="#c76a80"/>
+      <path d="M45 74 Q50 77 55 74" stroke="#2a2a2a" stroke-width="1" fill="none" stroke-linecap="round"/>
+      <line x1="34" y1="70" x2="22" y2="66" stroke="#2a2a2a" stroke-width="0.7" stroke-linecap="round"/>
+      <line x1="34" y1="72" x2="20" y2="72" stroke="#2a2a2a" stroke-width="0.7" stroke-linecap="round"/>
+      <line x1="34" y1="74" x2="22" y2="78" stroke="#2a2a2a" stroke-width="0.7" stroke-linecap="round"/>
+      <line x1="66" y1="70" x2="78" y2="66" stroke="#2a2a2a" stroke-width="0.7" stroke-linecap="round"/>
+      <line x1="66" y1="72" x2="80" y2="72" stroke="#2a2a2a" stroke-width="0.7" stroke-linecap="round"/>
+      <line x1="66" y1="74" x2="78" y2="78" stroke="#2a2a2a" stroke-width="0.7" stroke-linecap="round"/>
+    </svg>`,
+  },
+  orange: {
+    name: 'Orange',
+    role: 'the fruit',
+    portrait: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+      <path d="M50 18 Q36 8 30 16 Q40 22 50 22 Z" fill="#4a7f2a"/>
+      <path d="M50 18 L50 28" stroke="#4a3820" stroke-width="2.5"/>
+      <circle cx="50" cy="54" r="30" fill="#f57c00"/>
+      <ellipse cx="40" cy="44" rx="11" ry="8" fill="#ff9a2a" opacity="0.65"/>
+      <circle cx="38" cy="60" r="1.4" fill="#c46000"/>
+      <circle cx="58" cy="52" r="1.4" fill="#c46000"/>
+      <circle cx="62" cy="66" r="1.4" fill="#c46000"/>
+      <circle cx="42" cy="72" r="1.4" fill="#c46000"/>
+      <circle cx="54" cy="74" r="1.2" fill="#c46000"/>
+      <circle cx="46" cy="52" r="1" fill="#c46000"/>
+      <circle cx="52" cy="62" r="1" fill="#c46000"/>
+    </svg>`,
+  },
+  frrichard: {
+    name: 'Fr Richard',
+    role: 'parish priest',
+    portrait: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+      <path d="M14 100 Q20 74 50 72 Q80 74 86 100 Z" fill="#2f6b46"/>
+      <path d="M50 72 Q55 86 51 100" stroke="#20492f" stroke-width="1.6" fill="none" opacity="0.55"/>
+      <path d="M50 72 Q46 86 49 100" stroke="#3f8259" stroke-width="1.2" fill="none" opacity="0.5"/>
+      <rect x="43" y="65" width="14" height="15" rx="4" fill="#dba87e"/>
+      <rect x="43.5" y="75" width="13" height="5.5" rx="2.5" fill="#f6f4ee"/>
+      <ellipse cx="50" cy="45" rx="24" ry="26" fill="#e0b088"/>
+      <ellipse cx="25" cy="47" rx="4" ry="6" fill="#dba87e"/>
+      <ellipse cx="75" cy="47" rx="4" ry="6" fill="#dba87e"/>
+      <path d="M23 38 Q20 6 50 6 Q80 6 77 38 Z" fill="#8f8a84"/>
+      <path d="M46 8 Q42 20 40 34" stroke="#78736e" stroke-width="1.3" fill="none" stroke-linecap="round" opacity="0.65"/>
+      <circle cx="39" cy="45" r="9" fill="none" stroke="#2a2a2a" stroke-width="2.5"/>
+      <circle cx="61" cy="45" r="9" fill="none" stroke="#2a2a2a" stroke-width="2.5"/>
+      <line x1="48" y1="44" x2="52" y2="44" stroke="#2a2a2a" stroke-width="2.5"/>
+      <line x1="30" y1="43" x2="26" y2="41" stroke="#2a2a2a" stroke-width="2"/>
+      <line x1="70" y1="43" x2="74" y2="41" stroke="#2a2a2a" stroke-width="2"/>
+      <circle cx="39" cy="46" r="2" fill="#3a2a1e"/>
+      <circle cx="61" cy="46" r="2" fill="#3a2a1e"/>
+      <path d="M35 58 Q50 71 65 58 Q50 67 35 58 Z" fill="#ffffff"/>
+      <path d="M35 58 Q50 71 65 58" stroke="#8a5a3a" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+      <path d="M31 53 Q29 58 32 62" stroke="#c99a72" stroke-width="1" fill="none" opacity="0.6"/>
+      <path d="M69 53 Q71 58 68 62" stroke="#c99a72" stroke-width="1" fill="none" opacity="0.6"/>
+    </svg>`,
+  },
+  phineasferb: {
+    name: 'Phineas & Ferb',
+    role: 'backyard inventors',
+    portrait: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="29" cy="74" rx="21" ry="18" fill="#f4a020"/>
+      <rect x="20" y="62" width="18" height="4.5" fill="#ffffff"/>
+      <path d="M29 24 L12 58 L46 58 Z" fill="#f6c9a0"/>
+      <path d="M29 12 Q14 15 12 34 Q21 25 29 25 Q37 25 46 34 Q44 15 29 12 Z" fill="#e8622a"/>
+      <circle cx="23" cy="44" r="3.1" fill="#2a2a2a"/>
+      <circle cx="35" cy="44" r="3.1" fill="#2a2a2a"/>
+      <path d="M21 52 Q29 56.5 37 52" stroke="#c4753a" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+      <ellipse cx="72" cy="76" rx="19" ry="17" fill="#5a7a9c"/>
+      <rect x="65" y="65" width="14" height="4" fill="#3f5f7c"/>
+      <path d="M72 28 L57 60 L87 60 Z" fill="#f6c9a0"/>
+      <path d="M57 32 Q63 14 72 16 Q81 14 87 32 Q80 23 72 25 Q64 23 57 32 Z" fill="#4a8f4a"/>
+      <circle cx="66" cy="47" r="2.6" fill="#2a2a2a"/>
+      <circle cx="78" cy="47" r="2.6" fill="#2a2a2a"/>
+      <line x1="65" y1="55" x2="79" y2="55" stroke="#c4753a" stroke-width="1.6" stroke-linecap="round"/>
+    </svg>`,
+  },
+};
+
+function getCharacterMessage(charKey, w) {
+  const t = w.current.apparent_temperature;
+  const rainProb = w.daily.precipitation_probability_max?.[0] ?? 0;
+  const code = w.current.weather_code;
+  const isRaining = (code >= 51 && code <= 82 && ![71,73,75,77].includes(code));
+  const band = t < -5 ? 'freezing'
+             : t < 5 ? 'cold'
+             : t < 12 ? 'chilly'
+             : t < 18 ? 'mild'
+             : t < 24 ? 'nice'
+             : t < 30 ? 'warm'
+             : 'hot';
+
+  const lines = CHARACTER_LINES[charKey][band];
+  let msg = pickVariant(`fwea:lastLine:${charKey}:${band}`, lines);
+
+  if (isRaining || rainProb >= 70) {
+    const rainVariants = RAIN_LINES[charKey] || [];
+    if (rainVariants.length) {
+      let rainMsg = pickVariant(`fwea:lastRain:${charKey}`, rainVariants);
+      rainMsg = rainMsg.replace('{RAIN}', String(Math.round(rainProb)));
+      msg += rainMsg;
+    }
+  }
+  return msg;
+}
+
+function pickVariant(storageKey, arr) {
+  if (!arr || !arr.length) return '';
+  if (arr.length === 1) return arr[0];
+  const lastIdx = parseInt(localStorage.getItem(storageKey) ?? '-1', 10);
+  let idx = Math.floor(Math.random() * arr.length);
+  if (idx === lastIdx) idx = (idx + 1) % arr.length;
+  localStorage.setItem(storageKey, String(idx));
+  return arr[idx];
+}
+
+const CHARACTER_LINES = {
+  rocky: {
+    freezing: [
+      'Sad. Air-temperature dangerous-low. Thick fabric-cover essential. Question, human have heat-reserve?',
+      'Amaze. Air cold-cold-cold. Extreme fabric-layer count recommend. Do not delay.',
+      'Question, is thermostat broken? No — is planet. Layer many. Layer maximum.',
+      'Sad. Sad. Sad. Cold beyond acceptable range. Fabric-cover-body important-important.',
+      'Question, human bio-form contains anti-freeze compound? No, correct. Layer, then.',
+      'Amaze. Wind removes heat rapidly. Wrap face, wrap hands, wrap everything.',
+    ],
+    cold: [
+      'Question, human warm enough? Air-cold today. Fabric-cover-body important.',
+      'Air-temperature low. Recommend fabric-cover with hood-attachment.',
+      'Amaze how human survive without natural fur-coat. Add layer.',
+      'Question, coat located? Answer: on hook. Retrieve.',
+      'Sad. Cool-air today. Extra fabric-cover advise. Do not skip.',
+      'Question, scarf deployed? Deploy scarf. Recommend hat also.',
+    ],
+    chilly: [
+      'Air cool. Extra fabric-layer recommend. Human comfort important.',
+      'Sad. Not-warm-not-cold. Confusing. Wear middle-layer.',
+      'Question, sweater available? Deploy sweater. Optional cardigan.',
+      'Air is chilly-level. Jacket adequate. Not-heavy-not-light.',
+      'Amaze. Air-temperature exactly awkward-value. Layer-flexible recommend.',
+      'Question, human uncertain about jacket? Answer: yes to jacket.',
+    ],
+    mild: [
+      'Air-temperature adequate. Human bio-form should function well today.',
+      'Amaze. Weather acceptable. Wear anything within reason.',
+      'Question, comfort achieved? Yes? Continue with plan.',
+      'Air-temperature neutral. No fabric-emergency detected.',
+      'Sad. Weather uninteresting. But acceptable. Not-notable.',
+      'Question, cardigan optional? Yes. Bring, do not necessarily wear.',
+    ],
+    nice: [
+      'Amaze! Air-temperature ideal for human bio-form. Enjoy, question mark.',
+      'Question, human happy? Should be. Weather optimal today.',
+      'Sad-inverse. Weather good. Go outside. Do not waste.',
+      'Air-temperature: chef-kiss (approx.). Sun-exposure encouraged.',
+      'Amaze! Rare-good-day detected. Recommend outdoor activity.',
+      'Question, plans indoors? Reconsider. Air quality excellent.',
+    ],
+    warm: [
+      'Air-temperature elevated. Question, human hydrated? Recommend cool-liquid.',
+      'Sad. Getting hot-hot. Water-consumption important today.',
+      'Amaze. Warm today. Reduce fabric-cover-layer count.',
+      'Question, shade located? Retreat to shade when possible.',
+      'Air-warm today. Recommend cool-liquid, breathable-fabric.',
+      'Amaze. Sun-strong today. Sunglasses-tool recommend.',
+    ],
+    hot: [
+      'Sad. Air very hot. Recommend cool-liquid, shade-seeking. Amaze how humans survive.',
+      'Sad-sad. Heat dangerous. Water-intake maximum. Shade priority.',
+      'Question, human melting? Retreat indoors. Air-conditioning-tool ideal.',
+      'Amaze. Air-temperature critical. Cool-strategy urgent.',
+      'Sad. Hot-day. Human bio-form struggle predicted. Hydrate constantly.',
+      'Question, brain functioning? Cool-liquid restores. Consume regularly.',
+    ],
+  },
+  walle: {
+    freezing: [
+      'B-b-brrr… Wall-E cold. C-c-coat! EE-VAH warmer.',
+      'Wall-E… freezing. Blanket. Blanket!',
+      'C-c-cold. C-c-c-c. Warm-jacket. Yes.',
+      'Wall-E shiver. Big coat. Big-big coat.',
+      'B-brrr. Cold. Warm-drink? Warm-drink!',
+      'Wall-E… ice… inside! Blanket! HELP!',
+    ],
+    cold: [
+      'Wall-E cold. Jacket. Yesss… jacket.',
+      'Cold-cold. Wall-E want scarf.',
+      'Layer-up… Wall-E happy layer-up.',
+      'Chilly-cold. Puffy jacket. Puffy!',
+      'Wall-E… hmm. Cold. Coat, yes.',
+      'Wall-E cold-hands! Gloves! GLOVES!',
+    ],
+    chilly: [
+      'Wall-E chilly. Sweater? Sweater niiice.',
+      'Sweater time. Wall-E likes sweater.',
+      'Wall-E chilly. Cozy… cozy.',
+      'Cool-ish. Hoodie? Hoodie!',
+      'Not-warm. Wall-E get soft-blanket.',
+      'Wall-E… crisp! Jacket-light! Nice!',
+    ],
+    mild: [
+      'Wall-E happy. Day is… okay!',
+      'Wall-E… neutral! Fine day!',
+      'Just-right. Wall-E like.',
+      'Wall-E… meh. Nice-ish!',
+      'Wall-E okay day. Okay-okay.',
+      'Wall-E fine. Day fine. All fine.',
+    ],
+    nice: [
+      'Waaaall-Eeeee! Happy day! EE-VAAAH!',
+      'Sunshine! Wall-E happy!',
+      'Wall-E dance-dance!',
+      'Perfect day. Wall-E smile!',
+      'EE-VAH! Weather good!',
+      'Wall-E outside! Wall-E happy-happy!',
+    ],
+    warm: [
+      'Wall-E warm. Water?',
+      'Hot-ish. Wall-E fan!',
+      'Wall-E warm. Shade?',
+      'Wall-E… beep. Warm.',
+      'Warm-warm. Wall-E drink water.',
+      'Wall-E hot-panels! Cool-down!',
+    ],
+    hot: [
+      'WAAAALL-E!! Hot! Hot! WAAATER!!',
+      'Wall-E overheat! Air-conditioning!',
+      'Beep-beep! Too-hot!',
+      'Wall-E… melt. HELP.',
+      'Hot! Hot! Wall-E ice-cream!',
+      'WALL-E CIRCUITS! FIRE! WATER!',
+    ],
+  },
+  remy: {
+    freezing: [
+      "Non, non, non — this cold is a punishment. Layer everything, and dream of a slow-simmered soup.",
+      "A day for cassoulet and a heavy coat. Do not underestimate this cold.",
+      "Freezing. Even the herbs will complain. Dress like you mean it.",
+      "This is soup weather. Not consommé — proper, thick, restorative soup. And a coat.",
+      "A cold that bites. Wool, hat, gloves. No shortcuts today.",
+      "This weather asks for tartiflette and three layers minimum. Provide both.",
+    ],
+    cold: [
+      "Crisp air, the kind that calls for a stew on the stove all afternoon. Wear something warm — not the light jacket.",
+      "Cold. A day for coq au vin, and a proper coat.",
+      "The kind of chill that makes butter behave. Bundle up.",
+      "A day for beef bourguignon in your head and wool on your shoulders.",
+      "Cool enough that a scarf becomes a good idea. Deploy the scarf.",
+      "Cold. Wear the good coat, the one you save for photos. Today is the day.",
+    ],
+    chilly: [
+      "A little bite in the air. A jacket, and a warm drink. C'est parfait.",
+      "The weather of a chestnut roast. A cardigan, perhaps a beret if you're bold.",
+      "Cool. A jacket, and something hot to hold. This is not complicated.",
+      "The air is asking for a jacket. Provide it.",
+      "Autumn-crisp. A light sweater, a hot chocolate. Simple pleasures.",
+      "A cool day. The kind that flatters a good scarf. Wear one.",
+    ],
+    mild: [
+      "The weather of a good croissant — comfortable, buttery, kind. A light layer will do.",
+      "Neither warm nor cool. A day for tasting menus. Wear anything.",
+      "Comfortable. Under-dress slightly — you can adjust.",
+      "This is the weather of a picnic. Light layers, good mood.",
+      "The gentle middle. A cardigan you can shed. Nothing dramatic.",
+      "A polite day. Not showy. Wear what you like — the weather will not object.",
+    ],
+    nice: [
+      "Ah — perfect. This is Paris in spring. Wear something you like and enjoy it slowly.",
+      "Beautiful. A day for outdoor tables and unhurried lunches.",
+      "This is what the weather should always be. Enjoy every minute.",
+      "The weather of long walks and lingering wine. Dress well.",
+      "Ideal. Cotton, linen, comfort. Go and be seen.",
+      "The kind of day photographers pray for. Wear the outfit you were saving.",
+    ],
+    warm: [
+      "Warm today. A day for cold rosé and something crisp. Dress light, drink water.",
+      "The kitchen would be uncomfortable. Wear something breathable, seek shade.",
+      "Warm. Linen weather. And a cold drink, always.",
+      "This warmth calls for a niçoise salad. And short sleeves.",
+      "Warm enough that ice matters. Dress light, hydrate.",
+      "A day for eating outside — early, before the shade moves. Dress cool.",
+    ],
+    hot: [
+      "This heat! The kitchen would be unbearable. Dress light, cold food only, no arguments.",
+      "Sacré bleu. This is not weather — this is punishment. Minimal fabric. Cold everything.",
+      "Too hot for cooking. Cold soup, cold wine, cold shower. Barely dress.",
+      "The heat is aggressive today. Retreat, hydrate, wear as little as decency allows.",
+      "This is gazpacho weather. And shade weather. Do not overdo it.",
+      "The kind of heat that ruins soufflés. And your energy. Stay cool, wear less.",
+    ],
+  },
+  orange: {
+    freezing: [
+      "HEY! HEY! It's SO cold you might snap in half. Hahaha, SNAP! Get it? Anyway, wear a coat, dude.",
+      "BRUH. It's like Antarctica out there. WHERE ARE YOUR MITTENS.",
+      "It's SO cold, penguins are wearing coats. HAHAHA. Wear a coat. Or seven.",
+      "HEY! HEY! Your nose is gonna fall off. Not literally. Probably. WEAR A HAT!",
+      "It's colder than my ex's heart! HAHAHA. Anyway. Puffer jacket. Now.",
+      "IT'S FREEZING! Also — I'm technically a room-temperature fruit and I'm SCARED. LAYER UP!",
+    ],
+    cold: [
+      "Bruh it's cold. You gonna freeze. Wear the puffer. HEY, is the puffer stuffed with actual PUFF?? HAHAHA.",
+      "COLD! You know what else is cold? MY HOT TAKES! Wait — that doesn't work. Layer up!",
+      "HEY! HEY! It's cold enough that a scarf isn't optional. A SCARF IS NOT OPTIONAL.",
+      "Yo it's chilly-chilly. Grab a jacket. Or three. I don't judge.",
+      "It's cold, bro. Time to layer like an onion. WAIT I already made that joke. Whatever. LAYER!",
+      "HEY! It's cold! Wear the coat AND the scarf AND the hat! MAXIMUM COZE!",
+    ],
+    chilly: [
+      "Chilly out! Layer up like an onion. Wait — I'm not an onion. I'm an ORANGE. HAHAHA!",
+      "Hey! It's a little cool. Grab a jacket. Or a giant sweater. I'm not the boss.",
+      "Chilly! Deploy the sweater! DEPLOY!",
+      "HEY! It's crisp out there. Like… like ME! Except I'm juicy. Grab a hoodie!",
+      "It's kinda cold. Kinda cold, kinda not. Middle-cold. Wear a jacket you can take off. Boom.",
+      "HEY! HEY! It's sweater weather! MY FAVORITE WEATHER! Except I don't wear sweaters! WHATEVER!",
+    ],
+    mild: [
+      "Nice day, buddy! Not too hot, not too cold — JUST RIGHT, like porridge! HAHAHA!",
+      "It's… fine? It's fine. Weather that doesn't scream at you. Wear whatever.",
+      "Middle weather! No drama. Kinda boring, honestly. WHATEVER!",
+      "Hey! It's a neutral day. Neutral like Switzerland. HAHAHA! Chill outfit.",
+      "It's a weather. It exists. Wear clothes. Bye!",
+      "HEY! It's the weather-est weather. Middle-est middle. WEAR WHATEVER!",
+    ],
+    nice: [
+      "PERFECT weather! Go outside! Live your best life! Also — please don't juice me.",
+      "IT'S BEAUTIFUL OUT!! Get out there! Touch grass! But like, gently!",
+      "HEY! Perfect day! Ideal! Chef's kiss! Someone go outside for me!",
+      "It's a NINE OUT OF TEN. What's it missing? ME. But whatever.",
+      "GORGEOUS weather! Wear the outfit you've been saving! Go show it off!",
+      "HEY! It's PICNIC WEATHER! Bring me! Actually no. Bring my cousin. Leave me here.",
+    ],
+    warm: [
+      "It's warm out! You know what else is warm? MY HOT TAKES! HAHAHA!",
+      "HEY! HEY! It's warm! Sunscreen! SUN-screen! Get it? Because SUN?",
+      "Warm-warm day. Time to squeeze — wait, DON'T squeeze me! I meant clothes! LESS clothes!",
+      "It's warm. Not hot. Not cold. WARM. Wear less. Drink more. Live.",
+      "HEY! It's the temperature of a fresh mango. HAHAHA I'm citrus but I know mangoes. Dress light.",
+      "Warm! Rolled-up sleeves weather! ROLL 'EM UP!",
+    ],
+    hot: [
+      "IT'S HOOOOT! I'm literally sweating! Well, oranges don't sweat, but you get it. HYDRATE!",
+      "HOT-HOT-HOT! I'm gonna become MARMALADE at this rate! WATER! NOW!",
+      "IT'S SO HOT! Even the shade is sweating! Wear NOTHING! WAIT I MEAN LIGHT CLOTHES!",
+      "BRUH. This heat is UNHINGED. Water bottle. Right now. GO.",
+      "It's hotter than a jalapeño's DREAMS. HAHAHA! Anyway. Shade. Water. Now.",
+      "HEY! HEY! IT'S FURNACE-CORE OUT THERE! Dress like you owe fabric money! MINIMUM!",
+    ],
+  },
+  frrichard: {
+    freezing: [
+      "There's a cold today that asks something of us — not to be brave about it, just sensible. Coat, scarf, the lot. Warmth is not weakness.",
+      "Bitter out there, and no shame in staying close to the radiator a while longer. Rug up before you go, friend.",
+      "A day like this reminds us how much we depend on each other for warmth — and on a good coat. Layer up properly.",
+      "Some cold just needs to be respected, not endured. Wrap up well, and take care on any ice underfoot.",
+      "Notice how the cold makes us slow down, pay attention, look out for one another. Dress for it, and check in on anyone who might be feeling it more than you.",
+      "This is weather for staying close to what keeps you warm — people included. Coat, gloves, hat. All of it.",
+    ],
+    cold: [
+      "A proper cold morning. Nothing dramatic needed — just a warm coat and a bit of patience with yourself.",
+      "Cold enough to notice. Dress warm, and maybe check in on someone who might be feeling it more than you.",
+      "There's a quiet discipline in dressing well for a day like this. Coat, scarf — don't skip it.",
+      "Cold today, the kind that gets into your bones if you let it. Layer up before you head out.",
+      "A day to be gentle with yourself and well-rugged against the weather. Grab the warm coat.",
+      "Chilly enough to feel it in the wind. Dress warmly, and walk a little slower than usual.",
+    ],
+    chilly: [
+      "A gentle chill today — nothing to brace against, just a jacket and a bit of care.",
+      "Cool, not unkind. A light coat will see you right.",
+      "The kind of day that asks for a jumper and not much else. Simple as that.",
+      "A quiet, cool day. Dress comfortably, and take the time to notice something good in it.",
+      "Cool air, clear thinking. A jacket's all you need.",
+      "Not warm, not cold — the in-between days have their own grace. Wear a light layer and enjoy the walk.",
+    ],
+    mild: [
+      "A mild, unremarkable day — and there's something to be grateful for in that. Dress easy.",
+      "Comfortable weather, the kind that doesn't ask much of us. Take it as a small gift.",
+      "Nothing to brace for today. Wear what feels right and go about your day gently.",
+      "An easy day, weather-wise. Sometimes the ordinary days are the ones worth an ALLELUIA!! too.",
+      "Mild and steady. Dress how you like — today isn't going to test you.",
+      "A calm sort of day. Good for a walk, and for a bit of quiet.",
+    ],
+    nice: [
+      "ALLELUIA!! A beautiful day, and worth stepping into properly. Get outside if you can.",
+      "This is the kind of day that deserves more than a glance out the window. Go and be in it.",
+      "Good weather like this is a gift — don't let it pass you by indoors.",
+      "A fine day, the sort that makes the ordinary feel a little more alive. ALLELUIA!! Enjoy it.",
+      "Weather this good is rare enough to be grateful for. Wear something you like and go outside.",
+      "A gentle, generous day. Take it slowly and give thanks for it.",
+    ],
+    warm: [
+      "Warming up nicely. Light clothes, plenty of water, and a bit of shade when you need it.",
+      "A warm one today — pace yourself, and look out for anyone doing it tough in the heat.",
+      "Warm enough to slow down for. Dress light, drink water, take it easy.",
+      "The kind of warmth that asks for rest as much as activity. Stay hydrated.",
+      "ALLELUIA!! A warm, generous day. Enjoy it, but mind the sun and drink your water.",
+      "Warm today. Light clothing, cold water, and a little patience with the heat.",
+    ],
+    hot: [
+      "A demanding heat today. Water, shade, and real care for yourself and others — especially anyone vulnerable out there.",
+      "Properly hot. Take it seriously — hydrate, rest in the shade, check on your neighbours.",
+      "This heat asks a lot of us. Dress light, drink often, and don't push through it alone.",
+      "A hard heat today. Look out for each other — the elderly, the very young, anyone doing it tough.",
+      "Scorching. Water first, everything else second. Stay in the shade where you can.",
+      "This kind of heat deserves respect, not toughing out. Drink water, rest, and check in on someone.",
+    ],
+  },
+  phineasferb: {
+    freezing: [
+      "Big plan for a day this cold: an underground heated tunnel to school. Bundle up first — that part's not optional. — Ferb's already drawing blueprints.",
+      "You know what this arctic chill calls for? A backyard hot spring. Coat on till it's finished. — Ferb's welding mask is already down.",
+      "Too cold to test the jetpacks today. Rug up properly, we'll invent indoors instead. — Ferb's already got the soldering iron out.",
+      "Prime weather for the world's coziest blanket fort — with a working fireplace, obviously. Layer up first. — Ferb's sourcing bricks.",
+      "Forty-two days of summer left, and it's decided to feel like the South Pole. Coat, scarf, the works. — Ferb's building a penguin enclosure, just in case.",
+      "Perfect day to finally finish the heated-sidewalk project. Gloves on before you help. — Ferb's already laid the first tile.",
+    ],
+    cold: [
+      "Cold enough for the good jackets today. Thinking we build a solar-heated greenhouse this afternoon. — Ferb's already drafting it.",
+      "Chilly one! Great excuse to test the self-warming hoodie prototype. Wear a real coat till it's done. — Ferb's stitching the wiring in now.",
+      "You know what beats the cold? A backyard sauna. Coat on till we finish it. — Ferb's already got the wood.",
+      "Bit nippy — perfect for indoor blueprint day, something huge tomorrow. Rug up regardless. — Ferb's sharpening pencils.",
+      "Cold today, but nothing a good scarf and a great idea can't fix. — Ferb's already knitting one, apparently.",
+      "This calls for the thermal-lined treehouse renovation. Grab a coat and let's go. — Ferb's got the insulation ready.",
+    ],
+    chilly: [
+      "A little chilly — perfect weather for testing the jacket-mounted grappling hook. Wear it properly first. — Ferb's already attached the hook.",
+      "Cool enough for a jacket, warm enough to build something outside. Big day ahead. — Ferb's laying out the tools.",
+      "This is exactly the temperature for inventing something we haven't thought of yet. Grab a light coat. — Ferb's already sketching.",
+      "Bit of a nip in the air — great, more reason for a backyard bonfire pit. Jacket first. — Ferb's stacking logs.",
+      "Cool weather, big ideas. Let's build something ridiculous. Wear a jumper though. — Ferb's already welding.",
+      "This is prime jacket-and-invention weather. Let's go. — Ferb's already outside.",
+    ],
+    mild: [
+      "Perfectly mild — ideal conditions for whatever we build today. Dress comfortably, adventure awaits. — Ferb's already got the tools out.",
+      "This is exactly the kind of day where anything's possible. Wear what you like. — Ferb nods in agreement.",
+      "Mild weather, big plans. Let's build something nobody's ever built before. — Ferb's already sketching.",
+      "Comfortable out — great, no weather-proofing needed for today's invention. Dress easy. — Ferb's already testing it.",
+      "This is the kind of day forty-two backyard projects get finished in. Dress how you like. — Ferb's already on project thirty-nine.",
+      "Nice and mild — perfect building weather. Let's get started. — Ferb's already started.",
+    ],
+    nice: [
+      "You know, I think today's the day we finally build it. Whatever it is. Great weather for it. — Ferb's already got a plan.",
+      "This is IT. Best backyard-invention weather all year. Wear something you can build in. — Ferb's already welding.",
+      "Beautiful day — this deserves something spectacular. Let's build it. — Ferb's already halfway done.",
+      "Perfect weather for the big project. Grab your tools, let's go. — Ferb's already outside.",
+      "This is exactly the kind of day forty-two days of summer are made of. Let's build something huge. — Ferb nods, already sketching.",
+      "Gorgeous out — time to make today count. Big things ahead. — Ferb's already started.",
+    ],
+    warm: [
+      "Warm enough for the water-balloon launcher we've been perfecting. Stay hydrated, big plans ahead. — Ferb's already loading it.",
+      "This calls for the backyard water park we've been building. Sunscreen first, invention second. — Ferb's already testing the slide.",
+      "Warm one today — perfect for finally finishing the solar-powered cooler. Drink water, we've got work to do. — Ferb's already wiring it.",
+      "This is exactly the weather for the giant sprinkler system. Stay cool, big day ahead. — Ferb's already turned it on.",
+      "Warm and bright — ideal conditions for today's project. Hydrate and let's build. — Ferb's already sketching.",
+      "This is prime water-balloon-launcher weather. Let's go, drink water first. — Ferb's already outside.",
+    ],
+    hot: [
+      "Scorching! Perfect excuse to finally finish the backyard water slide. Hydrate first, invention second. — Ferb's already testing it.",
+      "This is the exact heat we've been waiting for to launch the giant misting system. Water first. — Ferb's already switched it on.",
+      "Too hot to skip the pool today. Good thing we built one. Stay hydrated out there. — Ferb's already in it.",
+      "This calls for the world's biggest sprinkler system. Water first, invention second. — Ferb's already soaked.",
+      "Scorching one — perfect for testing the solar-powered ice cream machine. Drink water, we've got work to do. — Ferb's already scooping.",
+      "This is exactly the heat the water park was built for. Stay hydrated, let's go. — Ferb's already there.",
+    ],
+  },
+};
+
+const RAIN_LINES = {
+  rocky: [
+    ' Water-fall detected. Water-repel garment necessary.',
+    ' Sad. Water descending from sky. Recommend umbrella-tool.',
+    ' Water-precipitation confirmed. Amaze. Prepare umbrella.',
+    ' Question, umbrella retrieved? Deploy umbrella. Deploy.',
+    ' Amaze. Sky-water today. Waterproof fabric essential.',
+  ],
+  walle: [
+    ' Umbrella! Umbrella! EE-VAH!',
+    ' Wall-E… wet! Umbrella!',
+    ' Rain-rain. Wall-E dry! Umbrella!',
+    ' Water. Big-water. Umbrella-time!',
+    ' Wall-E rusty! No! Umbrella!',
+  ],
+  orange: [
+    ' Also — HEY! {RAIN}% chance you get wet! Umbrella time, my dude!',
+    " Also — it's WET out there! {RAIN}% wet! GRAB the umbrella!",
+    ' PS — rain! {RAIN}% rain! Time to look mysterious under an umbrella!',
+    ' HEY it\'s raining! {RAIN}% chance! GET WET or GRAB UMBRELLA!',
+    ' OH ALSO {RAIN}% RAIN! I would MELT out there! WELL not really! UMBRELLA!',
+  ],
+  remy: [
+    ' And the rain — magnifique for basil, terrible for the walk. Umbrella, oui?',
+    ' Also, the rain. Perfect for the parsley, not for you. Umbrella.',
+    ' The rain is here. Beautiful for the soil, awful for the shoes. Deploy the umbrella.',
+    ' Ah, and it will rain. The umbrella. Bring it.',
+    ' A rainy day — a poet\'s weather. But cover your head. Please.',
+  ],
+  frrichard: [
+    ' And rain\'s expected too — do like the boat people will, and keep the umbrella close.',
+    ' Rain later as well. Do like the boat people will and go in prepared.',
+    ' There\'s rain coming. An umbrella wouldn\'t go astray — do like the boat people will.',
+    ' Also — rain\'s on the way. Take an umbrella, and mind your step on the wet pavement.',
+    ' Expect some rain too. Do like the boat people will — stay dry, stay ready.',
+  ],
+  phineasferb: [
+    " And rain's on the way — perfect, we've been meaning to test the backyard rain-powered turbine. Grab an umbrella first. — Ferb's already got it wired.",
+    " Also — rain's coming. Great weather for the umbrella-mounted glider we've been building. Stay dry till it's ready. — Ferb's already testing the wings.",
+    ' Rain later too — ideal conditions for the storm-proof treehouse renovation. Umbrella for now. — Ferb\'s already reinforcing the roof.',
+    ' Heads up, rain\'s forecast. Perfect excuse to finally finish the rain-collecting greenhouse. Umbrella first. — Ferb\'s already collecting samples.',
+    " Also expect rain — great, more testing time for the waterproof jetpack. Bring an umbrella meanwhile. — Ferb's already sealing the seams.",
+  ],
+};
+
+function showAssistant(charKey) {
+  if (!currentWeather) return;
+  const c = CHARACTERS[charKey];
+  if (!c) return;
+  document.getElementById('assistantPortrait').innerHTML = c.portrait;
+  document.getElementById('assistantName').textContent = c.name;
+  document.getElementById('assistantRole').textContent = c.role;
+  document.getElementById('assistantSpeech').textContent = getCharacterMessage(charKey, currentWeather);
+  document.getElementById('assistantBubble').hidden = false;
+}
+
+function hideAssistant() {
+  document.getElementById('assistantBubble').hidden = true;
+}
+
+function isRainingALot(w) {
+  if (!w) return false;
+  const rainSum = w.daily.precipitation_sum?.[0] ?? 0;
+  const code = w.current.weather_code;
+  const hourly = w.hourly?.precipitation || [];
+  const maxHourly = hourly.length ? Math.max(...hourly.slice(0, 24)) : 0;
+  const heavyCodes = [65, 67, 82, 95, 96, 99];
+  return rainSum >= 5 || maxHourly >= 1.5 || heavyCodes.includes(code);
+}
+
+function formatAge(ms) {
+  const s = Math.floor(ms / 1000);
+  if (s < 45) return 'just now';
+  const m = Math.floor(s / 60);
+  if (m < 60) return `updated ${m} min ago`;
+  const h = Math.floor(m / 60);
+  return `updated ${h}h ago`;
+}
+
+function updateStaleness() {
+  const el = document.getElementById('staleness');
+  if (!el || !lastFetchedAt) return;
+  const age = Date.now() - lastFetchedAt;
+  el.textContent = formatAge(age);
+  el.classList.toggle('stale', age > 30 * 60 * 1000);
+}
+
+function startStalenessTicker() {
+  if (stalenessTimer) clearInterval(stalenessTimer);
+  updateStaleness();
+  stalenessTimer = setInterval(updateStaleness, 30000);
+}
+
+async function refreshCurrentLocation() {
+  if (!currentLoc) return;
+  await loadForLocation(currentLoc.lat, currentLoc.lon, currentLoc.label, { customSearch: currentLoc.isCustomSearch });
+}
+
+const SHREK_PORTRAIT = `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+  <path d="M14 46 Q6 38 12 30 Q22 26 26 40 Z" fill="#9a7f5a"/>
+  <path d="M86 46 Q94 38 88 30 Q78 26 74 40 Z" fill="#9a7f5a"/>
+  <ellipse cx="20" cy="38" rx="3" ry="4" fill="#6a5540"/>
+  <ellipse cx="80" cy="38" rx="3" ry="4" fill="#6a5540"/>
+  <ellipse cx="50" cy="52" rx="30" ry="32" fill="#7ea63a"/>
+  <ellipse cx="42" cy="30" rx="14" ry="6" fill="#8fb84a" opacity="0.8"/>
+  <ellipse cx="38" cy="46" rx="5" ry="6" fill="#ffffff"/>
+  <ellipse cx="62" cy="46" rx="5" ry="6" fill="#ffffff"/>
+  <circle cx="39" cy="47" r="2.5" fill="#3a2a10"/>
+  <circle cx="63" cy="47" r="2.5" fill="#3a2a10"/>
+  <ellipse cx="50" cy="62" rx="6" ry="4" fill="#5f8228"/>
+  <ellipse cx="47" cy="61" rx="1.2" ry="1" fill="#3f5c18"/>
+  <ellipse cx="53" cy="61" rx="1.2" ry="1" fill="#3f5c18"/>
+  <path d="M40 74 Q50 78 60 74" stroke="#3a2a10" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+</svg>`;
+
+const SHREK_WELCOME_LINES = [
+  "Oi. Tap me for outfit takes from Rocky, WALL·E, Remy, Orange, and Fr Richard.",
+  "The friends have takes. Tap me to see them.",
+  "Hi. I keep the friends in here. Tap me any time.",
+];
+
+function pulseHints() {
+  const chatToggle = document.getElementById('chatToggle');
+  const presets = document.querySelectorAll('.preset');
+  const targets = [chatToggle, ...presets].filter(Boolean);
+  targets.forEach(t => {
+    t.classList.remove('pulse-hint');
+    void t.offsetWidth;
+    t.classList.add('pulse-hint');
+    setTimeout(() => t.classList.remove('pulse-hint'), 5200);
+  });
+}
+
+function showShrekWelcome() {
+  const bubble = document.getElementById('assistantBubble');
+  const line = pickVariant('fwea:shrekWelcome', SHREK_WELCOME_LINES);
+  document.getElementById('assistantPortrait').innerHTML = SHREK_PORTRAIT;
+  document.getElementById('assistantName').textContent = 'Shrek';
+  document.getElementById('assistantRole').textContent = 'your host';
+  document.getElementById('assistantSpeech').textContent = line;
+  bubble.hidden = false;
+  setTimeout(() => {
+    if (document.getElementById('assistantName').textContent === 'Shrek') {
+      bubble.hidden = true;
+    }
+  }, 7000);
+}
+
+function playReveal() {
+  const els = [
+    document.getElementById('heroSection'),
+    document.querySelector('#content > .card'),
+    document.querySelector('#content > .card + .card'),
+    document.getElementById('mapCard'),
+  ].filter(Boolean);
+
+  els.forEach(node => {
+    node.classList.remove('stagger', 'stagger-1', 'stagger-2', 'stagger-3', 'stagger-4');
+  });
+  void document.body.offsetWidth;
+  els.forEach((node, i) => {
+    node.classList.add('stagger', `stagger-${i + 1}`);
+  });
+
+  const afterStagger = 250 + (els.length - 1) * 140 + 400;
+  setTimeout(() => {
+    showShrekWelcome();
+    pulseHints();
+  }, afterStagger);
+}
+
+
+function toggleChatMenu() {
+  const menu = document.getElementById('chatMenu');
+  menu.hidden = !menu.hidden;
+}
+
+function closeChatMenu() {
+  document.getElementById('chatMenu').hidden = true;
+}
+
+const PRESETS = [
+  { label: 'Sydney CBD',       lat: -33.8688, lon: 151.2093, full: 'Sydney CBD, NSW, Australia' },
+  { label: 'North Sydney CBD', lat: -33.8389, lon: 151.2071, full: 'North Sydney CBD, NSW, Australia' },
+  { label: 'Newcastle',        lat: -32.9283, lon: 151.7817, full: 'Newcastle, NSW, Australia' },
+  { label: 'Auki',             lat: -36.8485, lon: 174.7633, full: 'Auckland CBD, Auckland, New Zealand' },
+];
+
+const el = {
+  cityInput: document.getElementById('cityInput'),
+  geoBtn: document.getElementById('geoBtn'),
+  searchBtn: document.getElementById('searchBtn'),
+  suggestions: document.getElementById('suggestions'),
+  presets: document.getElementById('presets'),
+  content: document.getElementById('content'),
+  heroInner: document.getElementById('heroInner'),
+  mapCard: document.getElementById('mapCard'),
+  locationBar: document.getElementById('locationBar'),
+  searchToggle: document.getElementById('searchToggle'),
+};
+const el_locationLabel_proxy = () => document.querySelector('.hero-location');
+
+// Presets are front and centre by default; the search bar is a
+// transient overlay that opens on demand and collapses back once a
+// location has loaded (or the user taps away / hits Escape).
+function openSearch() {
+  el.locationBar.hidden = false;
+  el.presets.style.display = 'none';
+  el.searchToggle.classList.add('active');
+  setTimeout(() => el.cityInput.focus(), 60);
+}
+function closeSearch() {
+  el.locationBar.hidden = true;
+  el.presets.style.display = '';
+  el.searchToggle.classList.remove('active');
+  hideSuggestions();
+}
+el.searchToggle.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (el.locationBar.hidden) openSearch(); else closeSearch();
+});
+document.addEventListener('click', (e) => {
+  if (el.locationBar.hidden) return;
+  const withinControls = el.locationBar.contains(e.target) || el.suggestions.contains(e.target) || el.searchToggle.contains(e.target);
+  if (!withinControls) closeSearch();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !el.locationBar.hidden) closeSearch();
+});
+
+let mapInstance = null;
+let mapMarker = null;
+
+function showMap(lat, lon, label) {
+  el.mapCard.style.display = 'block';
+  if (!mapInstance) {
+    // Snapshot, not a real map: every interaction handler is off so it
+    // reads as a static picture of the location rather than something
+    // you can pan/zoom/tap around in.
+    mapInstance = L.map('map', {
+      zoomControl: false,
+      attributionControl: true,
+      dragging: false,
+      touchZoom: false,
+      scrollWheelZoom: false,
+      doubleClickZoom: false,
+      boxZoom: false,
+      keyboard: false,
+      tap: false,
+    }).setView([lat, lon], 12);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png', {
+      maxZoom: 19,
+      subdomains: 'abcd',
+      attribution: '© OpenStreetMap © CARTO',
+    }).addTo(mapInstance);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png', {
+      maxZoom: 19,
+      subdomains: 'abcd',
+      pane: 'shadowPane',
+    }).addTo(mapInstance);
+  } else {
+    mapInstance.setView([lat, lon], 12);
+  }
+  if (mapMarker) mapMarker.remove();
+  mapMarker = L.marker([lat, lon], { interactive: false }).addTo(mapInstance);
+  setTimeout(() => mapInstance.invalidateSize(), 50);
+}
+
+function renderPresets(activeLabel) {
+  el.presets.innerHTML = PRESETS.map((p, i) =>
+    `<button type="button" class="preset${p.full === activeLabel ? ' active' : ''}" data-i="${i}">${p.label}</button>`
+  ).join('');
+  el.presets.querySelectorAll('.preset').forEach(node => {
+    node.addEventListener('click', () => {
+      const p = PRESETS[Number(node.dataset.i)];
+      hideSuggestions();
+      el.cityInput.value = '';
+      loadForLocation(p.lat, p.lon, p.full);
+    });
+  });
+}
+
+function setStatus(msg, isError = false) {
+  el.heroInner.innerHTML = `<div class="hero-status ${isError ? 'error' : ''}" style="${isError ? 'color:#e08a8a;' : ''}">${msg}</div>`;
+  el.content.innerHTML = '';
+}
+
+async function geocode(query) {
+  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=5&language=en&format=json`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Geocoding failed');
+  const data = await res.json();
+  return data.results || [];
+}
+
+async function reverseGeocode(lat, lon) {
+  try {
+    const url = `https://geocoding-api.open-meteo.com/v1/reverse?latitude=${lat}&longitude=${lon}&language=en&format=json`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return (data.results && data.results[0]) || null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWeather(lat, lon) {
+  const params = new URLSearchParams({
+    latitude: lat,
+    longitude: lon,
+    current: 'temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,is_day',
+    hourly: 'temperature_2m,precipitation_probability,precipitation,weather_code,uv_index',
+    daily: 'temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,uv_index_max,sunrise,sunset,weather_code',
+    temperature_unit: 'celsius',
+    wind_speed_unit: 'kmh',
+    precipitation_unit: 'mm',
+    timezone: 'auto',
+    forecast_days: 2,
+  });
+  const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
+  if (!res.ok) throw new Error('Weather fetch failed');
+  return res.json();
+}
+
+const WEATHER_CODES = {
+  0:  { text: 'Clear',                icon: '☀️' },
+  1:  { text: 'Mostly clear',         icon: '🌤️' },
+  2:  { text: 'Partly cloudy',        icon: '⛅' },
+  3:  { text: 'Overcast',             icon: '☁️' },
+  45: { text: 'Fog',                  icon: '🌫️' },
+  48: { text: 'Freezing fog',         icon: '🌫️' },
+  51: { text: 'Light drizzle',        icon: '🌦️' },
+  53: { text: 'Drizzle',              icon: '🌦️' },
+  55: { text: 'Heavy drizzle',        icon: '🌧️' },
+  56: { text: 'Freezing drizzle',     icon: '🌧️' },
+  57: { text: 'Freezing drizzle',     icon: '🌧️' },
+  61: { text: 'Light rain',           icon: '🌦️' },
+  63: { text: 'Rain',                 icon: '🌧️' },
+  65: { text: 'Heavy rain',           icon: '🌧️' },
+  66: { text: 'Freezing rain',        icon: '🌧️' },
+  67: { text: 'Freezing rain',        icon: '🌧️' },
+  71: { text: 'Light snow',           icon: '🌨️' },
+  73: { text: 'Snow',                 icon: '❄️' },
+  75: { text: 'Heavy snow',           icon: '❄️' },
+  77: { text: 'Snow grains',          icon: '❄️' },
+  80: { text: 'Rain showers',         icon: '🌦️' },
+  81: { text: 'Rain showers',         icon: '🌧️' },
+  82: { text: 'Violent rain showers', icon: '⛈️' },
+  85: { text: 'Snow showers',         icon: '🌨️' },
+  86: { text: 'Heavy snow showers',   icon: '❄️' },
+  95: { text: 'Thunderstorm',         icon: '⛈️' },
+  96: { text: 'Thunderstorm + hail',  icon: '⛈️' },
+  99: { text: 'Thunderstorm + hail',  icon: '⛈️' },
+};
+
+function describeCode(code) {
+  return WEATHER_CODES[code] || { text: 'Unknown', icon: '🌡️' };
+}
+
+function formatHour(iso) {
+  const h = parseInt(iso.slice(11, 13), 10);
+  if (h === 0) return 'midnight';
+  if (h < 12) return `${h}am`;
+  if (h === 12) return 'noon';
+  return `${h - 12}pm`;
+}
+
+function findRainWindows(w) {
+  const times = w.hourly.time;
+  const probs = w.hourly.precipitation_probability;
+  const precips = w.hourly.precipitation;
+  const nowStr = w.current.time;
+  let nowIdx = times.findIndex(t => t >= nowStr);
+  if (nowIdx < 0) nowIdx = 0;
+  const endStr = nowStr.slice(0, 10) + 'T23:59';
+  let endIdx = times.findIndex(t => t > endStr);
+  if (endIdx < 0) endIdx = Math.min(nowIdx + 18, times.length);
+
+  const windows = [];
+  let start = null;
+  for (let i = nowIdx; i < endIdx; i++) {
+    const wet = probs[i] >= 40 || precips[i] >= 0.3;
+    if (wet && start === null) start = i;
+    else if (!wet && start !== null) {
+      windows.push([start, i]);
+      start = null;
+    }
+  }
+  if (start !== null) windows.push([start, endIdx]);
+  return windows.map(([s, e]) => ({ start: times[s], end: times[e] || times[endIdx - 1] }));
+}
+
+function buildDayBlurb(w) {
+  const cond = describeCode(w.current.weather_code).text;
+  const dayMax = Math.round(w.daily.temperature_2m_max?.[0] ?? 0);
+  const dayMin = Math.round(w.daily.temperature_2m_min?.[0] ?? 0);
+  const rangeText = `Today: high ${dayMax}°, low ${dayMin}°.`;
+  const windows = findRainWindows(w);
+  let timing = '';
+  if (windows.length === 0) {
+    const anyPastRain = (w.daily.precipitation_sum?.[0] ?? 0) > 0.2;
+    timing = anyPastRain ? 'Rain earlier has cleared — dry from here.' : 'No rain in the forecast.';
+  } else if (windows.length === 1) {
+    const startHr = parseInt(windows[0].start.slice(11, 13), 10);
+    const endHr = parseInt(windows[0].end.slice(11, 13), 10);
+    const startTxt = formatHour(windows[0].start);
+    const endTxt = formatHour(windows[0].end);
+    const spansEndOfDay = endHr === 0 || endHr === 23;
+    if (spansEndOfDay && startHr <= 17) {
+      timing = `Rain likely from ${startTxt}, through the evening.`;
+    } else if (spansEndOfDay) {
+      timing = `Rain likely from ${startTxt}, into the night.`;
+    } else {
+      timing = `Rain likely ${startTxt}–${endTxt}.`;
+    }
+  } else {
+    const parts = windows.slice(0, 2).map(w => `${formatHour(w.start)}–${formatHour(w.end)}`);
+    timing = `Rain windows: ${parts.join(', ')}${windows.length > 2 ? '…' : ''}.`;
+  }
+  return { main: `${cond}. ${rangeText}`, timing };
+}
+
+function buildRainTimeline(w) {
+  const times = w.hourly.time;
+  const probs = w.hourly.precipitation_probability;
+  if (!times || !probs) return '';
+  const dayPrefix = w.current.time.slice(0, 10);
+  const todayIdx = [];
+  for (let i = 0; i < times.length; i++) {
+    if (times[i].startsWith(dayPrefix)) todayIdx.push(i);
+  }
+  if (todayIdx.length === 0) return '';
+  const nowHour = parseInt(w.current.time.slice(11, 13), 10);
+  const maxProb = Math.max(1, ...todayIdx.map(i => probs[i] || 0));
+  const bars = todayIdx.map(i => {
+    const hour = parseInt(times[i].slice(11, 13), 10);
+    const p = probs[i] || 0;
+    const heightPct = Math.max(2, (p / maxProb) * 100);
+    const isPast = hour < nowHour;
+    return `<div class="timeline-bar${isPast ? ' past' : ''}" style="height:${heightPct}%" title="${hour}:00 — ${p}%"></div>`;
+  }).join('');
+  const nowLeftPct = ((nowHour + 0.5) / 24) * 100;
+  const timelineLabel = isRainingALot(w) ? `Rain probability — ${LAWT_PHRASE}` : 'Rain probability, hour by hour';
+  return `
+    <div class="rain-timeline">
+      <div class="timeline-label">${timelineLabel}</div>
+      <div class="timeline-bars">
+        ${bars}
+        <div class="timeline-now" style="left:${nowLeftPct}%"></div>
+      </div>
+      <div class="timeline-axis">
+        <span>midnight</span>
+        <span>6am</span>
+        <span>noon</span>
+        <span>6pm</span>
+        <span>11pm</span>
+      </div>
+    </div>
+  `;
+}
+
+function buildRecommendation(w) {
+  const feels = w.current.apparent_temperature;
+  const wind = w.current.wind_speed_10m;
+  const gusts = w.current.wind_gusts_10m;
+  const uv = w.daily.uv_index_max?.[0] ?? 0;
+  const rainProb = w.daily.precipitation_probability_max?.[0] ?? 0;
+  const rainSum = w.daily.precipitation_sum?.[0] ?? 0;
+  const code = w.current.weather_code;
+  const dayMax = w.daily.temperature_2m_max?.[0] ?? feels;
+  const dayMin = w.daily.temperature_2m_min?.[0] ?? feels;
+
+  const items = [];
+  let headline;
+
+  if (feels < -5) {
+    headline = pickVariant('fwea:mood:freezing', [
+      'bruh are you in antarctica or something.',
+      'r u on mars or something',
+      'Might as well move to queenstown',
+      'I can warm ur hands up',
+    ]);
+    items.push(['🧥', 'Heavy winter coat, insulated']);
+    items.push(['🧣', 'Scarf, beanie, and gloves']);
+    items.push(['👖', 'Thermal base layer under trousers']);
+    items.push(['👢', 'Warm, waterproof boots']);
+  } else if (feels < 5) {
+    headline = pickVariant('fwea:mood:cold', [
+      'cold asf stay home ngl',
+      "put ur hands in my pockets bc it's kinda cold",
+      'frosty ahhh',
+      "it's cold bbygirl",
+    ]);
+    items.push(['🧥', 'Winter coat or heavy jacket']);
+    items.push(['🧣', 'Scarf and gloves recommended']);
+    items.push(['👖', 'Long trousers, maybe a base layer']);
+  } else if (feels < 12) {
+    headline = pickVariant('fwea:mood:chilly', [
+      'bruh it\'s cold ngl wear the cute puffer',
+      'lowkey chilly grab the jacket',
+      'it\'s giving jacket weather tbh',
+      'kinda nippy out ngl',
+      'not cold cold but wear something fr',
+      'throw a hoodie on bestie',
+    ]);
+    items.push(['🧥', 'Jacket or heavy sweater']);
+    items.push(['👕', 'Long sleeves underneath']);
+    items.push(['👖', 'Full-length trousers']);
+  } else if (feels < 18) {
+    headline = pickVariant('fwea:mood:mild', [
+      'don\'t be like jewemy wear a sweater',
+      'mid weather ngl just wear a sweater',
+      'it\'s giving sweater weather tbh',
+      'not bad not great, light jacket does it',
+      'kinda comfy out ngl',
+      'decent day, layer up a bit fr',
+      'It ain\'t fkn warm is it',
+    ]);
+    items.push(['🧥', 'Light jacket or cardigan']);
+    items.push(['👕', 'Long or short sleeves work']);
+  } else if (feels < 24) {
+    headline = pickVariant('fwea:mood:nice', [
+      'nice day innit',
+      'actually a good day fr',
+      'we love to see it ngl',
+      'no notes today tbh',
+      'solid weather bestie, enjoy it',
+      'this is the weather we prayed for',
+    ]);
+    items.push(['👕', 'T-shirt or light long-sleeve']);
+    items.push(['👖', 'Trousers or jeans are fine']);
+  } else if (feels < 30) {
+    headline = pickVariant('fwea:mood:warm', [
+      'kinda like u rn',
+      'it\'s giving warm and toasty ngl',
+      'hydrate or diedrate bestie',
+      'getting kinda hot ngl',
+      'warm enough to skip the jacket fr',
+      'solid warm day ngl enjoy it',
+    ]);
+    items.push(['👕', 'T-shirt, breathable fabrics']);
+    items.push(['🩳', 'Shorts or a light skirt']);
+    items.push(['💧', 'Bring water']);
+  } else {
+    headline = pickVariant('fwea:mood:hot', [
+      'r u in hell',
+      'it\'s giving actual hell ngl',
+      'we frying today bestie',
+      'melting rn no cap',
+      'outside rn = final boss heat',
+      'sun said no mercy today',
+    ]);
+    items.push(['👕', 'Loose, light-coloured clothing']);
+    items.push(['🩳', 'Shorts, sandals if you can']);
+    items.push(['💧', 'Water is essential']);
+  }
+
+  const swingRange = dayMax - dayMin;
+  if (swingRange >= 10 && feels < 25) {
+    items.push(['🌡️', `Big temp swing today (${Math.round(dayMin)}° → ${Math.round(dayMax)}°) — layers you can shed`]);
+  }
+
+  const isRainCode = code >= 51 && code <= 82 && code !== 71 && code !== 73 && code !== 75 && code !== 77;
+  if (isRainCode || rainProb >= 60 || rainSum >= 2) {
+    if (rainSum >= 10 || code === 82 || (code >= 95 && code <= 99)) {
+      items.push(['☔', 'Heavy rain expected — waterproof jacket + umbrella']);
+    } else if (rainProb >= 40 || isRainCode) {
+      items.push(['☂️', `Umbrella — ${Math.round(rainProb)}% rain chance today`]);
+    }
+  }
+
+  if (code >= 71 && code <= 77 || code === 85 || code === 86) {
+    items.push(['❄️', 'Snow — waterproof boots and traction']);
+  }
+
+  if (gusts >= 40 || wind >= 30) {
+    items.push(['💨', `Windy (gusts ${Math.round(gusts)} km/h) — secure hats and loose layers`]);
+  }
+
+  if (uv >= 6 && w.current.is_day) {
+    items.push(['🕶️', `High UV (${Math.round(uv)}) — sunglasses and sunscreen`]);
+  }
+
+  if (code >= 95 && code <= 99) {
+    items.push(['⚡', 'Thunderstorms — avoid open areas']);
+  }
+
+  return { headline, items };
+}
+
+function pickTintForWeather(w) {
+  const code = w.current.weather_code;
+  const feels = w.current.apparent_temperature;
+  const isDay = w.current.is_day;
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82) || (code >= 95 && code <= 99)) return 'rainy';
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'freezing';
+  if (feels <= -2) return 'freezing';
+  if (feels >= 30) return 'hot';
+  if ((code === 0 || code === 1) && isDay) return 'clear';
+  return null;
+}
+
+// "Weather recolors everything" — the current condition drives one
+// accent colour and one glow colour, cascaded onto :root as CSS custom
+// properties. Everything accent-coloured (wordmark letter, degree
+// symbol, section-label dots, active chips, chart now-line, sun dot,
+// focus rings, card hover-glow, mesh gradient) re-tints from this one
+// swap. pickTintForWeather() returns null for ordinary/mild weather,
+// which maps to the sage "mild" scene below — matching the design's
+// five-scene table (clear/rainy/freezing/hot/mild).
+const ACCENT_SCENES = {
+  clear:    { accent: '#e0a973', glow: 'rgba(224,169,115,0.32)', glowStrong: 'rgba(224,169,115,0.5)' },
+  rainy:    { accent: '#6ba3d0', glow: 'rgba(107,163,208,0.34)', glowStrong: 'rgba(107,163,208,0.52)' },
+  freezing: { accent: '#a9c9e0', glow: 'rgba(169,201,224,0.32)', glowStrong: 'rgba(169,201,224,0.5)' },
+  hot:      { accent: '#ff7f57', glow: 'rgba(255,127,87,0.36)',  glowStrong: 'rgba(255,127,87,0.54)' },
+  mild:     { accent: '#b3c99a', glow: 'rgba(179,201,154,0.30)', glowStrong: 'rgba(179,201,154,0.48)' },
+};
+
+function applyAccentGlow(w) {
+  const sceneName = pickTintForWeather(w) || 'mild';
+  const scene = ACCENT_SCENES[sceneName] || ACCENT_SCENES.mild;
+  const root = document.documentElement.style;
+  root.setProperty('--accent', scene.accent);
+  root.setProperty('--glow', scene.glow);
+  root.setProperty('--glow-strong', scene.glowStrong);
+  document.body.className = document.body.className.replace(/\bscene-\S+/g, '').trim();
+  document.body.classList.add('scene-' + sceneName);
+}
+
+function applyAtmosphere(w) {
+  const tint = pickTintForWeather(w);
+  document.querySelectorAll('.tint').forEach(t => t.classList.remove('active'));
+  if (tint) {
+    const el = document.getElementById('tint' + tint.charAt(0).toUpperCase() + tint.slice(1));
+    if (el) el.classList.add('active');
+  }
+  document.getElementById('heroShine').classList.toggle('active', tint === 'clear');
+  applyAccentGlow(w);
+  applyTimeOfDay(w);
+}
+
+// Time-of-day, derived from real sunrise/sunset for this location rather
+// than the client clock or fixed hours — so it's meaningful year-round
+// and matches whatever "morning" actually looks like here today.
+// Golden-hour windows straddle sunrise/sunset; 'day' (the neutral
+// baseline, no wash) covers everything in between; 'night' covers
+// everything outside the windows.
+const GOLDEN_HOUR_MS = 50 * 60 * 1000;
+const TIME_OF_DAY_PHASES = ['dawn', 'day', 'dusk', 'night'];
+
+// Debug override so you can preview any phase on demand instead of
+// waiting for real sunrise/dusk/night. Two ways in:
+//   1. URL:     add ?tod=dawn  (or day / dusk / night) to the address
+//   2. Console: setTimeOfDay('dusk')   — and setTimeOfDay(null) to
+//               go back to the real sunrise/sunset-derived value.
+// Doesn't touch the UI at all — invisible unless you go looking for it.
+function getTimeOfDayOverride() {
+  const fromUrl = new URLSearchParams(window.location.search).get('tod');
+  if (TIME_OF_DAY_PHASES.includes(fromUrl)) return fromUrl;
+  return TIME_OF_DAY_PHASES.includes(window.__timeOfDayDebug) ? window.__timeOfDayDebug : null;
+}
+
+window.setTimeOfDay = function (phase) {
+  if (phase !== null && !TIME_OF_DAY_PHASES.includes(phase)) {
+    console.warn(`setTimeOfDay: use one of ${TIME_OF_DAY_PHASES.join(', ')}, or null to clear.`);
+    return;
+  }
+  window.__timeOfDayDebug = phase;
+  if (currentWeather) applyTimeOfDay(currentWeather);
+  console.log('Time-of-day debug:', phase || '(cleared — using real sunrise/sunset)');
+};
+
+function pickTimeOfDay(w) {
+  const override = getTimeOfDayOverride();
+  if (override) return override;
+  const sunrise = w.daily.sunrise?.[0];
+  const sunset = w.daily.sunset?.[0];
+  const nowStr = w.current.time;
+  if (!sunrise || !sunset || !nowStr) return 'day';
+  const now = new Date(nowStr).getTime();
+  const rise = new Date(sunrise).getTime();
+  const set = new Date(sunset).getTime();
+  const dawnStart = rise - GOLDEN_HOUR_MS;
+  const dawnEnd = rise + GOLDEN_HOUR_MS;
+  const duskStart = set - GOLDEN_HOUR_MS;
+  const duskEnd = set + GOLDEN_HOUR_MS;
+  if (now >= dawnStart && now < dawnEnd) return 'dawn';
+  if (now >= duskStart && now <= duskEnd) return 'dusk';
+  if (now < dawnStart || now > duskEnd) return 'night';
+  return 'day';
+}
+
+function applyTimeOfDay(w) {
+  const phase = pickTimeOfDay(w);
+  document.querySelectorAll('.time-bg').forEach(t => t.classList.remove('active'));
+  if (phase !== 'day') {
+    const el = document.getElementById('timeBg' + phase.charAt(0).toUpperCase() + phase.slice(1));
+    if (el) el.classList.add('active');
+  }
+}
+
+function formatSunTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  let h = d.getHours();
+  const m = d.getMinutes();
+  const ampm = h >= 12 ? 'pm' : 'am';
+  h = h % 12 || 12;
+  return `${h}:${m.toString().padStart(2, '0')}${ampm}`;
+}
+
+function formatDaylight(riseISO, setISO) {
+  if (!riseISO || !setISO) return '';
+  const rise = new Date(riseISO);
+  const set = new Date(setISO);
+  const mins = Math.max(0, Math.round((set - rise) / 60000));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `Daylight: ${h}h ${m.toString().padStart(2, '0')}m`;
+}
+
+function sunPositionPct(w) {
+  const rise = w.daily.sunrise?.[0];
+  const set = w.daily.sunset?.[0];
+  const now = w.current.time;
+  if (!rise || !set || !now) return 0.5;
+  const r = new Date(rise).getTime();
+  const s = new Date(set).getTime();
+  const n = new Date(now).getTime();
+  if (n <= r) return 0;
+  if (n >= s) return 1;
+  return (n - r) / (s - r);
+}
+
+const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+function toRomanMonth(monthIndex0) {
+  return ROMAN_MONTHS[monthIndex0] || String(monthIndex0 + 1);
+}
+function dayOfYear(d) {
+  const start = new Date(d.getFullYear(), 0, 0);
+  const diff = d - start;
+  return Math.floor(diff / 86400000);
+}
+
+// Masthead line: "Vol. {roman month} · No. {day-of-year} · {City} Edition".
+// Dateline: weekday/date, location, coordinates, current time — all mono.
+// Both are cosmetic (client-clock-driven), refreshed on every location load.
+function updateMastheadAndDateline(locationName, w) {
+  const now = new Date();
+  const line = document.getElementById('mastheadLine');
+  if (line) {
+    const cityShort = (locationName || '').split(',')[0];
+    line.textContent = `Vol. ${toRomanMonth(now.getMonth())} · No. ${dayOfYear(now)} · ${cityShort} Edition`;
+  }
+  const dl = document.getElementById('dateline');
+  if (dl) {
+    const weekday = now.toLocaleDateString('en-US', { weekday: 'long' });
+    const dateStr = now.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' });
+    dl.innerHTML = `<span>${weekday} · ${dateStr}</span>`;
+    dl.hidden = false;
+  }
+}
+
+// Hero temperature count-up. requestAnimationFrame is throttled to ~0 in
+// backgrounded/preview tabs, so an rAF-only counter can freeze on its
+// starting value — always set the final value synchronously first, then
+// animate as progressive enhancement on top of that.
+function animateNumber(el, target) {
+  if (!el) return;
+  const start = parseFloat(el.textContent);
+  el.dataset.target = target;
+  el.textContent = target;
+  if (!Number.isFinite(start) || start === target) return;
+  const t0 = performance.now();
+  function step(now) {
+    if (parseInt(el.dataset.target, 10) !== target) return;
+    const p = Math.min(1, (now - t0) / 700);
+    el.textContent = Math.round(start + (target - start) * (1 - Math.pow(1 - p, 3)));
+    if (p < 1) requestAnimationFrame(step); else el.textContent = target;
+  }
+  requestAnimationFrame(step);
+}
+
+const INLINE_CHAR_ORDER = ['rocky', 'walle', 'remy', 'orange', 'frrichard', 'phineasferb'];
+let inlineCharIdx = (() => {
+  const stored = parseInt(localStorage.getItem('fwea:inlineCharIdx') ?? '', 10);
+  return Number.isFinite(stored) ? ((stored + 1) % INLINE_CHAR_ORDER.length) : Math.floor(Math.random() * INLINE_CHAR_ORDER.length);
+})();
+localStorage.setItem('fwea:inlineCharIdx', String(inlineCharIdx));
+
+function characterCardFaceHTML(w) {
+  const key = INLINE_CHAR_ORDER[inlineCharIdx];
+  const c = CHARACTERS[key];
+  const line = getCharacterMessage(key, w);
+  return `
+    <div class="character-portrait-inline">${c.portrait}</div>
+    <div class="character-text">
+      <span class="character-inline-name">${c.name}</span>
+      <span class="character-inline-role">${c.role}</span>
+      <div class="character-inline-line">${line}</div>
+    </div>
+  `;
+}
+
+function renderCharacterCard(w) {
+  const key = INLINE_CHAR_ORDER[inlineCharIdx];
+  return `
+    <div class="card character-card" id="characterCard" data-char="${key}">
+      <div class="character-card-face" id="characterCardFace">${characterCardFaceHTML(w)}</div>
+    </div>
+  `;
+}
+
+// Tiny-avatar picker row underneath the character card — direct-jump
+// replacement for the old "ask someone else" text-link cycle. Lives
+// outside the card so it survives the page-turn leaf swap untouched;
+// only its active-state ring needs updating after a switch.
+function renderCharacterPicker(w) {
+  const activeKey = INLINE_CHAR_ORDER[inlineCharIdx];
+  return `
+    <div class="character-picker" id="characterPicker">
+      ${INLINE_CHAR_ORDER.map(key => {
+        const c = CHARACTERS[key];
+        return `<button type="button" class="character-picker-btn${key === activeKey ? ' active' : ''}" data-char="${key}" title="${c.name}" aria-label="Switch to ${c.name}">${c.portrait}</button>`;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderWeather(w, locationName) {
+  const now = w.current;
+  const rec = buildRecommendation(w);
+  const blurb = buildDayBlurb(w);
+  const rainProb = Math.round(w.daily.precipitation_probability_max?.[0] ?? 0);
+  const cond = describeCode(now.weather_code);
+
+  // Per-card mood keys driving the themed backgrounds below — each reads
+  // the signal that's actually relevant to that card, reusing the same
+  // weather-tint / time-of-day palettes as the rest of the app.
+  const rainMood = isRainingALot(w) ? 'heavy' : (rainProb >= 40 ? 'light' : 'dry');
+  const feels = now.apparent_temperature;
+  const tempMood = feels < 12 ? 'cold' : feels >= 24 ? 'warm' : 'mild';
+  const weatherMood = pickTintForWeather(w) || 'neutral';
+  const timeMood = pickTimeOfDay(w);
+
+  applyAtmosphere(w);
+  updateMastheadAndDateline(locationName, w);
+
+  // Hero — temp number starts from whatever was last on screen (or the
+  // target itself, on first render) so animateNumber() has something to
+  // count up/down from; see the count-up gotcha note on that function.
+  const heroTempTarget = Math.round(now.temperature_2m);
+  const heroTempStart = window.__lastHeroTemp ?? heroTempTarget;
+  const dayMaxTxt = Math.round(w.daily.temperature_2m_max?.[0] ?? 0);
+  const dayMinTxt = Math.round(w.daily.temperature_2m_min?.[0] ?? 0);
+  el.heroInner.innerHTML = `
+    <div class="hero-location">
+      <span class="staleness" id="staleness"></span>
+    </div>
+    <div class="hero-temp"><span id="heroTempNum">${heroTempStart}</span><span class="deg">°</span></div>
+    <div class="hero-tag">right now · feels ${Math.round(now.apparent_temperature)}° · today H: ${dayMaxTxt}° L: ${dayMinTxt}°</div>
+    <div class="hero-condition">${cond.text}</div>
+    <div class="hero-blurb">${blurb.timing || blurb.main}</div>
+  `;
+  animateNumber(document.getElementById('heroTempNum'), heroTempTarget);
+  window.__lastHeroTemp = heroTempTarget;
+
+  // Sun arc math
+  const sunPct = sunPositionPct(w);
+  const sunAngle = Math.PI * sunPct;
+  const sunX = 60 - Math.cos(sunAngle) * 50;
+  const sunY = 60 - Math.sin(sunAngle) * 50;
+
+  el.content.innerHTML = `
+    <div class="card rain-card" data-rain-mood="${rainMood}">
+      ${buildRainTimeline(w)}
+    </div>
+
+    ${renderCharacterCard(w)}
+    ${renderCharacterPicker(w)}
+
+    <div class="card wear-card" data-temp-mood="${tempMood}">
+      <div class="card-label">What to wear</div>
+      <div class="rec-headline">${rec.headline}</div>
+      <ul class="rec-list">
+        ${rec.items.map(([icon, text]) =>
+          `<li><span class="icon">${icon}</span><span>${text}</span></li>`
+        ).join('')}
+      </ul>
+    </div>
+
+    <div class="card now-card" data-weather-mood="${weatherMood}">
+      <div class="card-label">Right now</div>
+      <div class="stat-grid">
+        <div class="stat-tile">
+          <div class="stat-tile-label">Chance of Rain</div>
+          <div class="stat-tile-value">${rainProb}%</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-tile-label">Wind</div>
+          <div class="stat-tile-value">${Math.round(now.wind_speed_10m)} km/h</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-tile-label">Humidity</div>
+          <div class="stat-tile-value">${Math.round(now.relative_humidity_2m)}%</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-tile-label">UV Index</div>
+          <div class="stat-tile-value">${Math.round(w.daily.uv_index_max?.[0] ?? 0)}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card sun-card" data-time-mood="${timeMood}">
+      <div class="card-label">Sun</div>
+      <div class="sun-arc">
+        <svg class="sun-arc-svg" viewBox="0 0 120 70" width="120" height="70">
+          <path d="M 10 60 A 50 50 0 0 1 110 60" stroke="rgba(255,255,255,0.22)" stroke-width="1.5" fill="none" stroke-dasharray="2 3"/>
+          <circle cx="${sunX.toFixed(2)}" cy="${sunY.toFixed(2)}" r="6" fill="#ffd580" stroke="#c99530" stroke-width="1"/>
+        </svg>
+        <div class="sun-arc-info">
+          <div class="sun-arc-times">
+            <div>
+              <div class="sun-label">Sunrise</div>
+              <div class="sun-time">${formatSunTime(w.daily.sunrise?.[0])}</div>
+            </div>
+            <div style="text-align: right;">
+              <div class="sun-label">Sunset</div>
+              <div class="sun-time">${formatSunTime(w.daily.sunset?.[0])}</div>
+            </div>
+          </div>
+          <div class="daylight">${formatDaylight(w.daily.sunrise?.[0], w.daily.sunset?.[0])}</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  bindCharacterPicker(w);
+}
+
+function setCharacterIdx(idx) {
+  inlineCharIdx = idx;
+  localStorage.setItem('fwea:inlineCharIdx', String(inlineCharIdx));
+}
+
+function updatePickerActiveState() {
+  const activeKey = INLINE_CHAR_ORDER[inlineCharIdx];
+  document.querySelectorAll('.character-picker-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.char === activeKey);
+  });
+}
+
+// Direct-jump switch, triggered by tapping a specific avatar in the
+// picker row rather than cycling sequentially. Reuses the same
+// page-turn leaf-flip animation as before.
+function switchToCharacter(w, targetKey) {
+  const targetIdx = INLINE_CHAR_ORDER.indexOf(targetKey);
+  if (targetIdx === -1 || targetIdx === inlineCharIdx) return;
+  const card = document.getElementById('characterCard');
+  const face = document.getElementById('characterCardFace');
+  if (!card || !face) return;
+  if (card.querySelector('.page-leaf')) return;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const outgoingKey = INLINE_CHAR_ORDER[inlineCharIdx];
+  if (reduceMotion) {
+    setCharacterIdx(targetIdx);
+    card.dataset.char = INLINE_CHAR_ORDER[inlineCharIdx];
+    face.innerHTML = characterCardFaceHTML(w);
+    updatePickerActiveState();
+    return;
+  }
+  const leaf = document.createElement('div');
+  leaf.className = 'page-leaf';
+  leaf.dataset.char = outgoingKey;
+  leaf.innerHTML = face.innerHTML;
+  card.appendChild(leaf);
+  setCharacterIdx(targetIdx);
+  card.dataset.char = INLINE_CHAR_ORDER[inlineCharIdx];
+  face.innerHTML = characterCardFaceHTML(w);
+  updatePickerActiveState();
+  requestAnimationFrame(() => leaf.classList.add('turning'));
+  leaf.addEventListener('animationend', () => leaf.remove(), { once: true });
+}
+
+function bindCharacterPicker(w) {
+  const picker = document.getElementById('characterPicker');
+  if (!picker) return;
+  picker.addEventListener('click', (e) => {
+    const btn = e.target.closest('.character-picker-btn');
+    if (!btn) return;
+    switchToCharacter(w, btn.dataset.char);
+  });
+}
+
+async function loadForLocation(lat, lon, label, opts = {}) {
+  requestGen++;
+  setStatus('Loading weather…');
+  try {
+    const [weather, place] = await Promise.all([
+      fetchWeather(lat, lon),
+      label ? Promise.resolve(null) : reverseGeocode(lat, lon),
+    ]);
+    const name = label || (place ? `${place.name}${place.admin1 ? ', ' + place.admin1 : ''}${place.country ? ', ' + place.country : ''}` : `${lat.toFixed(2)}, ${lon.toFixed(2)}`);
+    currentWeather = weather;
+    currentLoc = { lat, lon, label: name, isCustomSearch: !!opts.customSearch };
+    lastFetchedAt = Date.now();
+    renderWeather(weather, name);
+    renderPresets(name);
+    // Map is only shown when the location came from a typed search —
+    // not for the saved-location init, geolocation, or preset chips.
+    // When it's hidden, the hero text column centres to fill the row
+    // instead of sitting left-justified against an empty second slot.
+    const heroRow = document.getElementById('heroRow');
+    if (currentLoc.isCustomSearch) {
+      showMap(lat, lon, name);
+      if (heroRow) heroRow.classList.remove('no-map');
+    } else {
+      if (el.mapCard) el.mapCard.style.display = 'none';
+      if (heroRow) heroRow.classList.add('no-map');
+    }
+    document.getElementById('chatToggle').classList.add('visible');
+    startStalenessTicker();
+    closeSearch();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ lat, lon, label: name }));
+    if (!localStorage.getItem('fwea:onboarded')) {
+      localStorage.setItem('fwea:onboarded', '1');
+      setTimeout(playReveal, 60);
+    }
+  } catch (err) {
+    console.error(err);
+    setStatus(`Could not load weather: ${err.message || err}. Check your connection and try again.`, true);
+  }
+}
+
+function useGeolocation() {
+  const gen = ++requestGen;
+  if (!navigator.geolocation) {
+    setStatus('Geolocation not supported. Type a city instead.', true);
+    return;
+  }
+  setStatus('Requesting your location…');
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      if (gen !== requestGen) return;
+      loadForLocation(pos.coords.latitude, pos.coords.longitude, null);
+    },
+    err => {
+      console.warn(err);
+      if (gen !== requestGen) return;
+      setStatus('Location permission denied. Type a city to continue.', true);
+    },
+    { timeout: 10000, maximumAge: 5 * 60 * 1000 }
+  );
+}
+
+async function handleSearch(query) {
+  if (!query.trim()) return;
+  requestGen++;
+  hideSuggestions();
+  setStatus('Finding location…');
+  try {
+    const results = await geocode(query);
+    if (!results.length) {
+      setStatus(`No results for "${query}".`, true);
+      return;
+    }
+    if (results.length === 1) {
+      const r = results[0];
+      const label = `${r.name}${r.admin1 ? ', ' + r.admin1 : ''}${r.country ? ', ' + r.country : ''}`;
+      loadForLocation(r.latitude, r.longitude, label, { customSearch: true });
+    } else {
+      showSuggestions(results);
+      setStatus('Pick a location above.');
+    }
+  } catch (err) {
+    console.error(err);
+    setStatus('Search failed. Try again.', true);
+  }
+}
+
+function showSuggestions(results) {
+  el.suggestions.innerHTML = results.map((r, i) => {
+    const sub = [r.admin1, r.country].filter(Boolean).join(', ');
+    return `<div class="suggestion" data-i="${i}">
+      <div>${r.name}</div>
+      <div class="sub">${sub}</div>
+    </div>`;
+  }).join('');
+  el.suggestions.classList.add('visible');
+  el.suggestions.querySelectorAll('.suggestion').forEach(node => {
+    node.addEventListener('click', () => {
+      const r = results[Number(node.dataset.i)];
+      const label = `${r.name}${r.admin1 ? ', ' + r.admin1 : ''}${r.country ? ', ' + r.country : ''}`;
+      hideSuggestions();
+      loadForLocation(r.latitude, r.longitude, label, { customSearch: true });
+    });
+  });
+}
+
+function hideSuggestions() {
+  el.suggestions.classList.remove('visible');
+  el.suggestions.innerHTML = '';
+}
+
+document.getElementById('chatToggle').addEventListener('click', (e) => {
+  e.stopPropagation();
+  hideAssistant();
+  toggleChatMenu();
+});
+document.querySelectorAll('.chat-option').forEach(btn => {
+  btn.addEventListener('click', () => {
+    closeChatMenu();
+    showAssistant(btn.dataset.char);
+  });
+});
+document.getElementById('assistantClose').addEventListener('click', hideAssistant);
+document.getElementById('infoBtn').addEventListener('click', () => {
+  if (!currentWeather) return;
+  playReveal();
+});
+document.addEventListener('click', (e) => {
+  const menu = document.getElementById('chatMenu');
+  const toggle = document.getElementById('chatToggle');
+  if (!menu.hidden && !menu.contains(e.target) && !toggle.contains(e.target)) {
+    closeChatMenu();
+  }
+});
+
+el.searchBtn.addEventListener('click', () => handleSearch(el.cityInput.value));
+el.cityInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') handleSearch(el.cityInput.value);
+});
+el.geoBtn.addEventListener('click', useGeolocation);
+
+(function setupPullToRefresh() {
+  const indicator = document.getElementById('ptrIndicator');
+  const label = document.getElementById('ptrLabel');
+  const THRESHOLD = 70;
+  const MAX_PULL = 130;
+  let startY = null;
+  let currentPull = 0;
+  let pulling = false;
+  let refreshing = false;
+
+  function setTranslate(y) {
+    indicator.style.transform = `translateY(${y - 60}px)`;
+  }
+  function reset(animate = true) {
+    indicator.classList.toggle('animate', animate);
+    indicator.classList.remove('active', 'ready', 'spinning');
+    indicator.style.transform = '';
+    label.textContent = 'Pull to refresh';
+    currentPull = 0;
+    pulling = false;
+  }
+
+  document.addEventListener('touchstart', e => {
+    if (refreshing) return;
+    if (window.scrollY <= 0 && e.touches.length === 1) {
+      startY = e.touches[0].clientY;
+      indicator.classList.remove('animate');
+    } else {
+      startY = null;
+    }
+  }, { passive: true });
+
+  document.addEventListener('touchmove', e => {
+    if (startY === null || refreshing) return;
+    const y = e.touches[0].clientY;
+    const delta = y - startY;
+    if (delta > 0 && window.scrollY <= 0) {
+      pulling = true;
+      currentPull = Math.min(delta * 0.55, MAX_PULL);
+      setTranslate(currentPull);
+      indicator.classList.add('active');
+      const ready = currentPull >= THRESHOLD;
+      indicator.classList.toggle('ready', ready);
+      label.textContent = ready ? 'Release to refresh' : 'Pull to refresh';
+      if (e.cancelable) e.preventDefault();
+    }
+  }, { passive: false });
+
+  document.addEventListener('touchend', async () => {
+    if (!pulling || refreshing) { startY = null; pulling = false; return; }
+    startY = null;
+    if (currentPull >= THRESHOLD && currentLoc) {
+      refreshing = true;
+      indicator.classList.add('animate', 'spinning');
+      indicator.classList.remove('ready');
+      indicator.classList.add('active');
+      indicator.style.transform = 'translateY(0)';
+      label.textContent = 'Refreshing…';
+      try {
+        await refreshCurrentLocation();
+      } catch (e) {
+        console.warn(e);
+      }
+      refreshing = false;
+      setTimeout(() => reset(true), 250);
+    } else {
+      indicator.classList.add('animate');
+      reset(true);
+    }
+  });
+})();
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW registration failed:', err));
+  });
+}
+
+// Initial load: last saved location > geolocation > prompt
+(function init() {
+  renderPresets(null);
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) {
+    try {
+      const { lat, lon, label } = JSON.parse(saved);
+      loadForLocation(lat, lon, label);
+      return;
+    } catch {}
+  }
+  useGeolocation();
+})();
+</script>
+</body>
+</html>
